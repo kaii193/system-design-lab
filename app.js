@@ -155,6 +155,7 @@
     if (a === b || !node(b)) return;
     if (node(b).type === 'client') return toast('Người dùng chỉ phát request, không nhận dây vào.');
     if (G().edges.some(e => e.a === a && e.b === b)) return toast('Hai thành phần này đã nối rồi.');
+    if (G().edges.some(e => e.a === b && e.b === a)) return toast(`${node(b).name} đã nối tới ${node(a).name} rồi. Kết quả tự trả về theo dây đó. Muốn đổi hướng thì bấm vào dây, chọn Đảo chiều.`);
     edit(g => g.edges.push({ id: uid('e'), a, b, t: 'auto' }));
   }
   const act = {
@@ -237,7 +238,8 @@
   }
   function curve([x1, y1, x2, y2, h, v]) {
     const c = h ? Math.max(24, Math.abs(x2 - x1) * .45) : Math.max(20, Math.abs(y2 - y1) * .45);
-    return { d: `M${x1} ${y1}C${x1 + h * c} ${y1 + v * c} ${x2 - h * c} ${y2 - v * c} ${x2} ${y2}`, x: (x1 + x2) / 2, y: (y1 + y2) / 2 };
+    return { d: `M${x1} ${y1}C${x1 + h * c} ${y1 + v * c} ${x2 - h * c} ${y2 - v * c} ${x2} ${y2}`, x: (x1 + x2) / 2, y: (y1 + y2) / 2,
+      at: t => { const q = 1 - t, B = (p0, p1, p2, p3) => q * q * q * p0 + 3 * q * q * t * p1 + 3 * q * t * t * p2 + t * t * t * p3; return [B(x1, x1 + h * c, x2 - h * c, x2), B(y1, y1 + v * c, y2 - v * c, y2)]; } };
   }
   /* mỗi dây đang làm gì: [chữ ngắn trên dây, câu đầy đủ khi xem từng bước] */
   function say(a, b, e, f) {
@@ -266,29 +268,47 @@
     }
   }
   const wrap = (t, n) => { const o = ['']; for (const w of t.split(' ')) { const l = o[o.length - 1]; if (l && (l + ' ' + w).length > n) o.push(w); else o[o.length - 1] = (l + ' ' + w).trim(); } return o.filter(Boolean); };
-  function Wire({ e, a, b, tr }) {
-    const s = cur(), c = curve(anchor(a, b)), f = s.edge[e.id], v = f ? f.s + f.r + f.w : 0, lg = Math.log10(v + 1), on = e.id === edgeSel;
-    const as = ['queue', 'kafka', 'pubsub', 'dlq', 'monitor'].includes(b.type) || ['queue', 'kafka', 'pubsub'].includes(a.type);
-    const tag = { read: 'đọc ', write: 'ghi ', none: 'tắt' }[e.t] || '', bad = s.node[b.id] && s.node[b.id].u > 1.001;
-    const side = Math.abs(b.x - a.x) <= W * .75, wide = view.k >= .72 && (side || Math.abs(b.x - a.x) - W >= 76), words = wide ? [...wrap(say(a, b, e, f)[0], 13), v && b.type !== 'dlq' ? fmt(v) + '/s' : ''].filter(Boolean) : [], lx = side ? c.x + 9 : c.x, ly = side ? c.y + 5 : c.y - (Math.abs(b.y - a.y) < 30 ? words.length * 8 + 2 : -4);
+  function wirePath(e, a, b) {
+    const pair = G().edges.some(x => x.a === b.id && x.b === a.id), an = anchor(a, b), off = pair ? a.id < b.id ? -11 : 11 : 0; // hai dây ngược chiều thì tách ra hai bên
+    if (an[4]) { an[1] += off; an[3] += off; } else { an[0] += off; an[2] += off; }
+    return { c: curve(an), pair };
+  }
+  /* xếp chữ cho mọi dây: tìm chỗ không đè lên ô và chữ khác, hết chỗ thì chỉ ghi số, vẫn không được thì ẩn */
+  function layLabels(by) {
+    const s = cur(), out = {}, taken = G().nodes.map(n => [n.x - 3, n.y - 3, n.x + W + 3, n.y + hOf(n.id) + 3]), free = q => !taken.some(t => q[0] < t[2] && q[2] > t[0] && q[1] < t[3] && q[3] > t[1]);
+    const L = G().edges.filter(e => by[e.a] && by[e.b]).map(e => { const f = s.edge[e.id], a = by[e.a], b = by[e.b]; return { e, a, b, f, v: f ? f.s + f.r + f.w : 0, ...wirePath(e, a, b) }; }).sort((p, q) => q.v - p.v);
+    for (const o of L) {
+      const { e, a, b, f, v, c } = o, side = Math.abs(b.x - a.x) <= W * .75, wide = view.k >= .72, res = out[e.id] = { c, v, words: [], side, lx: 0, ly: 0 };
+      const num = v && b.type !== 'dlq' ? fmt(v) + (wide ? '/s' : '') : '', tag = wide ? '' : { read: 'đọc ', write: 'ghi ' }[e.t] || '', full = wide ? [...wrap(say(a, b, e, f)[0], 13), num].filter(Boolean) : [];
+      if (tour || (o.pair && !v)) continue;
+      const tries = [full, num ? [tag + num] : e.t === 'none' ? ['tắt'] : []].filter(w => w.length);
+      find: for (const w of tries) for (const t of [.5, .4, .6, .3, .7]) for (const up of side ? [0] : Math.abs(b.y - a.y) < 30 ? [w.length * 8 + 4, -w.length * 8 - 8] : [0, w.length * 8 + 4, -w.length * 8 - 4]) {
+        const [x, y] = c.at(t), wd = Math.max(...w.map(q => q.length)) * 7.6, ht = w.length * 16, lx = side ? x + 9 : x, cy = y - up, q = [side ? lx : lx - wd / 2, cy - ht / 2, side ? lx + wd : lx + wd / 2, cy + ht / 2];
+        if (free(q)) { taken.push(q); Object.assign(res, { words: w, lx, ly: cy + 4.5 }); break find; }
+      }
+    }
+    return out;
+  }
+  function Wire({ e, a, b, tr, lab }) {
+    const { c, v, words, lx, ly, side } = lab, lg = Math.log10(v + 1), on = e.id === edgeSel, nb = cur().node[b.id];
+    const as = ['queue', 'kafka', 'pubsub', 'dlq', 'monitor'].includes(b.type) || ['queue', 'kafka', 'pubsub'].includes(a.type), bad = nb && nb.u > 1.001;
     return html`<g class=${tr ? tr.on ? 't-on' : tr.n ? 't-past' : 't-dim' : ''}><path class=${`w${as ? ' async' : ''}${v ? '' : ' idle'}${on ? ' sel' : ''}`} d=${c.d} stroke-width=${on || (tr && tr.on) ? 2.6 : 1.4} marker-end="url(#ar)" />
       ${(tr ? tr.on : v > 0) && html`<path class=${bad ? 'dash bad' : 'dash'} d=${c.d} stroke-width=${(2.4 + lg * .55).toFixed(1)} style=${{ animationDuration: Math.max(.25, 1.9 - lg * .3).toFixed(2) + 's' }} />`}
       <path class="hit" data-e=${e.id} d=${c.d} />
-      ${tr ? tr.n > 0 && html`<g class="num"><circle cx=${c.x} cy=${c.y} r="12" /><text x=${c.x} y=${c.y + 4.5} text-anchor="middle">${tr.n}</text></g>` : wide ? words.map((t, i) => html`<text class=${i === words.length - 1 && v ? 'wl nb' : 'wl'} x=${lx} y=${ly + (i - (words.length - 1) / 2) * 16} style=${side ? 'text-anchor:start' : ''}>${t}</text>`) :
-        b.type !== 'dlq' && (v > 0 || e.t === 'none') && html`<text class="wl" x=${c.x} y=${c.y - 7}>${tag}${v ? fmt(v) : ''}</text>`}</g>`;
+      ${tr ? tr.n > 0 && html`<g class="num"><circle cx=${c.x} cy=${c.y} r="12" /><text x=${c.x} y=${c.y + 4.5} text-anchor="middle">${tr.n}</text></g>` : words.map((t, i) => html`<text class=${i === words.length - 1 && v ? 'wl nb' : 'wl'} x=${lx} y=${ly + (i - (words.length - 1) / 2) * 16} style=${side ? 'text-anchor:start' : ''}>${t}</text>`)}</g>`;
   }
   function Node({ n, tr }) {
     const r = cur().node[n.id], bg = ['worker', 'stream'].includes(n.type), u = r ? r.u : 0, hot = u > 1.001 && !n.off, over = hot && !bg, lag = hot && bg;
-    const sub = n.off ? 'Đang tắt' : over ? `Quá tải ${pct(u, 0)}` : lag ? `Tồn +${fmt(r.backlog)}/s` : n.type === 'client' ? fmt(r ? r.load : 0) + ' req/s' : SUB[n.type] ? SUB[n.type](n.cfg) : '';
+    const sub = n.off ? 'Đang tắt' : over ? u >= 2 ? `Quá tải ${fmt(u)} lần` : `Quá tải, cần ${pct(u, 0)}` : lag ? `Tồn +${fmt(r.backlog)}/s` : n.type === 'client' ? fmt(r ? r.load : 0) + ' req/s' : SUB[n.type] ? SUB[n.type](n.cfg) : '';
     const bar = r && r.load > 0 && r.cap !== Infinity && n.type !== 'client', drop = drag && drag.k === 'wire' && drag.over === n.id && n.id !== drag.a;
     const cls = ['nd', sel.has(n.id) && 'sel', over && 'over', lag && 'lag', n.off && 'dead', marks.has(n.id) && 'mark', drop && 'drop', tr].filter(Boolean).join(' ');
     return html`<div class=${cls} tabindex="0" data-id=${n.id} aria-label=${n.name + ', ' + sub} style=${{ left: n.x + 'px', top: n.y + 'px' }}>
       <${Glyph} t=${n.type} /><div><b>${n.name}</b>${sub && html`<small>${sub}</small>`}</div>
-      ${bar && html`<div class="bar" title="Phần trăm công suất đang dùng"><i style=${{ width: clamp(u * 100, 2, 100) + '%' }} /></div><em title="Phần trăm công suất đang dùng">${u > 9.99 ? '>999%' : u > 0 && u < .01 ? '<1%' : pct(u, 0)}</em>`}
+      ${bar && html`<div class="use" title="Phần trăm công suất đang dùng"><div class="bar"><i style=${{ width: clamp(u * 100, 2, 100) + '%' }} /></div>${!hot && html`<em>${u > 0 && u < .01 ? '<1%' : pct(u, 0)}</em>`}</div>`}
       ${!['dlq', 'monitor'].includes(n.type) && html`<span class="port" data-port="1" />`}</div>`;
   }
   function Canvas() {
-    const ref = useRef(), g = G(), by = Object.fromEntries(g.nodes.map(n => [n.id, n])), d = drag, T = tour && tourState();
+    const ref = useRef(), g = G(), by = Object.fromEntries(g.nodes.map(n => [n.id, n])), d = drag, T = tour && tourState(), labs = layLabels(by);
     useLayoutEffect(() => {
       const el = ref.current, ro = new ResizeObserver(() => { if (!touched) fit(); }); ro.observe(el);
       el.addEventListener('wheel', wheel, { passive: false }); return () => { ro.disconnect(); el.removeEventListener('wheel', wheel); };
@@ -297,7 +317,7 @@
       style=${{ backgroundSize: `${22 * view.k}px ${22 * view.k}px`, backgroundPosition: `${view.x}px ${view.y}px` }}>
       <div id="world" class=${tour && !drag ? 'glide' : ''} style=${{ transform: `translate(${view.x}px,${view.y}px) scale(${view.k})` }}>
         <svg id="wires"><defs><marker id="ar" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L8 4L0 8z" fill="context-stroke" /></marker></defs>
-          <g>${g.edges.map(e => by[e.a] && by[e.b] && html`<${Wire} key=${e.id} e=${e} a=${by[e.a]} b=${by[e.b]} tr=${T && T.edge(e)} />`)}</g>
+          <g>${g.edges.map(e => by[e.a] && by[e.b] && html`<${Wire} key=${e.id} e=${e} a=${by[e.a]} b=${by[e.b]} tr=${T && T.edge(e)} lab=${labs[e.id]} />`)}</g>
           ${d && d.k === 'wire' && d.p && html`<path class="w sel" d=${`M${d.x} ${d.y}L${d.p.x} ${d.p.y}`} stroke-width="2" marker-end="url(#ar)" />`}</svg>
         <div id="nodes">${g.nodes.map(n => html`<${Node} key=${st.pid + n.id} n=${n} tr=${T && T.node(n)} />`)}</div>
       </div>

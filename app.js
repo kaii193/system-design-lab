@@ -298,7 +298,7 @@
     return html`<g class=${tr ? tr.on ? 't-on' : tr.n ? 't-past' : 't-dim' : ''}><path class=${`w${as ? ' async' : ''}${v ? '' : ' idle'}${!tr && !st.detail && lit(e) ? ' lit' : ''}${on ? ' sel' : ''}`} d=${c.d} stroke-width=${on || (tr && tr.on) ? 2.6 : 1.4} marker-end="url(#ar)" />
       ${(tr ? tr.on : v > 0 && (bad || lit(e))) && html`<path class=${bad ? 'dash bad' : 'dash'} d=${c.d} stroke-width=${(2.4 + lg * .55).toFixed(1)} style=${{ animationDuration: Math.max(.25, 1.9 - lg * .3).toFixed(2) + 's' }} />`}
       <path class="hit" data-e=${e.id} d=${c.d} />
-      ${tr ? tr.n > 0 && html`<g class="num"><circle cx=${c.x} cy=${c.y} r="12" /><text x=${c.x} y=${c.y + 4.5} text-anchor="middle">${tr.n}</text></g>` : words.map((t, i) => html`<text class=${i === words.length - 1 && v ? 'wl nb' : 'wl'} x=${lx} y=${ly + (i - (words.length - 1) / 2) * 16} style=${side ? 'text-anchor:start' : ''}>${t}</text>`)}</g>`;
+      ${tr ? tr.n > 0 && html`<g class="num"><circle cx=${c.x} cy=${c.y} r="12" /><text x=${c.x} y=${c.y + 4.5} text-anchor="middle">${tr.n}</text></g>` : words.map((t, i) => html`<text class=${st.detail && i === words.length - 1 && v ? 'wl nb' : 'wl'} x=${lx} y=${ly + (i - (words.length - 1) / 2) * 16} style=${side ? 'text-anchor:start' : ''}>${t}</text>`)}</g>`;
   }
   function Node({ n, tr }) {
     const r = cur().node[n.id], bg = ['worker', 'stream'].includes(n.type), u = r ? r.u : 0, hot = u > 1.001 && !n.off, over = hot && !bg, lag = hot && bg;

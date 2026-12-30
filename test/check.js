@@ -41,4 +41,11 @@ must('noti: Observability không nối dây', fails('noti', { edge: 's>m' }));
   g.nodes.find(n => n.id === 'd').off = true;
   must('SQL sau Redis chết thì ghi thất bại', Engine.sim(g, ctx).ok.w === 0);
 }
+/* Kịch bản từng bước và kiến thức phải trỏ tới thứ có thật. */
+const { DEFS, CONCEPTS, KNOW, FLOWS } = require('../knowledge.js'), { TOPICS } = require('../problems.js');
+must('mọi chủ đề đều có giải thích', TOPICS.every(t => DEFS[t.k]));
+for (const p of PROBLEMS.filter(p => p.sol)) {
+  const g = Engine.build(p.sol), wrong = (FLOWS[p.id] || []).flatMap(f => f.s).map(s => s[0]).filter(r => r[0] === '@' ? !g.nodes.some(n => n.id === r.slice(1)) : !g.edges.some(e => e.a + '>' + e.b === r));
+  must(`${p.id}: có kịch bản và kiến thức hợp lệ ${wrong}`, FLOWS[p.id] && !wrong.length && KNOW[p.id].every(k => CONCEPTS.some(c => c.k === k)));
+}
 process.exit(bad ? 1 : 0);

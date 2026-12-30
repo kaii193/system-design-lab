@@ -1,7 +1,7 @@
 /* Giao diện: Preact + htm. State nằm trong các biến dưới đây; sửa state rồi gọi draw() hoặc change(). */
 {
   const { html, render, useLayoutEffect, useRef, useState } = htmPreact;
-  const E = Engine, KEY = 'xuong-he-thong-1', W = 160, H = 74, { fmt, pct } = E;
+  const E = Engine, KEY = 'xuong-he-thong-1', W = 160, H = 84, { fmt, pct } = E;
   const esc = v => String(v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
@@ -34,11 +34,12 @@
   /* ---------- state ---------- */
   let st = { pid: 'bitly', d: {}, mul: 1, tab: 'brief', solved: {}, ran: {}, ctx: null }; // phần được lưu lại
   let sel = new Set(), edgeSel = null, marks = new Set(), view = { x: 40, y: 40, k: 1 }, touched = false;
+  let tour = null; // đang xem từng bước: {title, steps, i, g}; g là lời giải mẫu tạm thay cho bài của bạn
   let drag = null, pal = null, menu = false, dialog = null, toastMsg = '', dl = null, gw = 600, gh = 74;
   let rev = 0, dirty = true, memo = {};
   const hist = {}, fut = {}, heights = {}, root = document.getElementById('app');
   const P = () => { const p = ALL().find(p => p.id === st.pid) || PROBLEMS[0]; return p.id === 'free' && st.ctx ? { ...p, ctx: { ...p.ctx, ...st.ctx } } : p; };
-  const G = () => st.d[st.pid] || (st.d[st.pid] = startOf(P()));
+  const G = () => tour && tour.g ? tour.g : st.d[st.pid] || (st.d[st.pid] = startOf(P()));
   /* bài tự tạo: st.mine lưu đề, thiết kế nằm trong st.d như mọi bài khác */
   const MINE = o => ({ ...o, g: 'M', custom: true, orig: 'Bài của tôi', lv: 0, u: '', extra: [], hints: [], why: [] });
   const ALL = () => [...PROBLEMS, ...(st.mine || []).map(MINE)];
@@ -97,6 +98,7 @@
   }
   /* thiết kế hoặc đề bài đã đổi: tính lại, lưu, vẽ */
   function change() {
+    tour = null;
     rev++; dirty = true; const p = P(), r = grade();
     if (graded(p) && r.pass === r.total && !st.solved[p.id] && !(st.seen || {})[p.id]) { st.solved[p.id] = 1; toast('Đạt mọi tiêu chí. Làm tốt lắm.'); }
     save(); draw();
@@ -104,20 +106,21 @@
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) { /* chế độ riêng tư */ } };
   const snap = () => { (hist[st.pid] || (hist[st.pid] = [])).push(JSON.stringify(G())); if (hist[st.pid].length > 100) hist[st.pid].shift(); fut[st.pid] = []; };
   const seen = v => { st.seen = { ...(st.seen || {}), [st.pid]: v }; };
-  const edit = f => { touched = true; snap(); f(G()); marks = new Set(); change(); };
+  const locked = () => { if (tour && tour.g) { toast('Đang xem lời giải mẫu. Đóng phần từng bước rồi sửa bài của bạn.'); return true; } tour = null; };
+  const edit = f => { if (locked()) return; touched = true; snap(); f(G()); marks = new Set(); change(); };
   function step(from, to) {
-    const a = from[st.pid]; if (!a || !a.length) return;
+    if (locked()) return; const a = from[st.pid]; if (!a || !a.length) return;
     (to[st.pid] || (to[st.pid] = [])).push(JSON.stringify(G())); st.d[st.pid] = JSON.parse(a.pop()); rev++;
     if (from === hist && graded(P()) && grade().pass < grade().total) seen(false);
     prune(); change();
   }
   const undo = () => step(hist, fut), redo = () => step(fut, hist);
   const prune = () => { const ids = new Set(G().nodes.map(n => n.id)); sel = new Set([...sel].filter(i => ids.has(i))); if (!G().edges.some(e => e.id === edgeSel)) edgeSel = null; marks = new Set(); };
-  const replace = g => { sel = new Set(); edgeSel = null; touched = false; snap(); st.d[st.pid] = g; prune(); change(); fit(); };
+  const replace = g => { tour = null; sel = new Set(); edgeSel = null; touched = false; snap(); st.d[st.pid] = g; prune(); change(); fit(); };
   let tt; const toast = m => { toastMsg = m; draw(); clearTimeout(tt); tt = setTimeout(() => { toastMsg = ''; draw(); }, 2800); };
   const setTab = t => { st.tab = t; save(); draw(); };
   const setMul = m => { st.mul = Math.abs(m - 1) < .04 ? 1 : m; dirty = true; draw(); };
-  function openProblem(pid) { Object.assign(st, { pid, tab: 'brief', mul: 1 }); sel = new Set(); edgeSel = null; marks = new Set(); touched = false; dialog = null; change(); fit(); }
+  function openProblem(pid) { tour = null; Object.assign(st, { pid, tab: 'brief', mul: 1 }); sel = new Set(); edgeSel = null; marks = new Set(); touched = false; dialog = null; change(); fit(); }
 
   /* ---------- khung nhìn ---------- */
   const rect = () => document.getElementById('cv').getBoundingClientRect();
@@ -127,9 +130,14 @@
     const N = G().nodes, r = rect();
     if (!N.length || !r.width) view = { x: 40, y: 40, k: 1 };
     else {
-      const x0 = Math.min(...N.map(n => n.x)), y0 = Math.min(...N.map(n => n.y)), x1 = Math.max(...N.map(n => n.x + W)), y1 = Math.max(...N.map(n => n.y + H)), p = r.width < 500 ? 16 : 34;
-      const k = Math.max(.25, Math.min(1.15, (r.width - p * 2) / (x1 - x0), (r.height - p * 2 - 30) / (y1 - y0)));
-      view = { k, x: (r.width - (x0 + x1) * k) / 2, y: (r.height - 26 - (y0 + y1) * k) / 2 };
+      const x0 = Math.min(...N.map(n => n.x)), y0 = Math.min(...N.map(n => n.y)), x1 = Math.max(...N.map(n => n.x + W)), y1 = Math.max(...N.map(n => n.y + H)), p = r.width < 500 ? 16 : 34, bar = document.getElementById('tour'), foot = bar ? bar.offsetHeight + 8 : 30;
+      const k = Math.max(.25, Math.min(1.15, (r.width - p * 2) / (x1 - x0), (r.height - p * 2 - foot) / (y1 - y0)));
+      view = { k, x: (r.width - (x0 + x1) * k) / 2, y: (r.height - foot + 4 - (y0 + y1) * k) / 2 };
+      if (tour && k < .85) { // sơ đồ lớn: phóng vào hai thành phần của bước hiện tại
+        const ref = tour.steps[tour.i][0], F = (ref[0] === '@' ? [ref.slice(1)] : ref.split('>')).map(node), a0 = Math.min(...F.map(n => n.x)), a1 = Math.max(...F.map(n => n.x + W)), b0 = Math.min(...F.map(n => n.y)), b1 = Math.max(...F.map(n => n.y + H));
+        const z = Math.max(k, Math.min(1, (r.width - 40) / (a1 - a0), (r.height - foot - 30) / (b1 - b0)));
+        view = { k: z, x: (r.width - (a0 + a1) * z) / 2, y: (r.height - foot - (b0 + b1) * z) / 2 };
+      }
     }
     draw();
   }
@@ -137,6 +145,7 @@
 
   /* ---------- thao tác trên thiết kế ---------- */
   function addNode(type, x, y, near) {
+    if (locked()) return;
     const id = uid('n'), X = Math.round((x - W / 2) / 10) * 10; let Y = Math.round((y - H / 2) / 10) * 10;
     while (near && G().nodes.some(n => Math.abs(n.x - X) < W + 10 && Math.abs(n.y - Y) < H + 10)) Y += 90; // thêm bằng cách bấm: tìm chỗ trống phía dưới
     sel = new Set([id]); edgeSel = null; st.tab = 'cfg';
@@ -174,14 +183,15 @@
     dirty = true; save(); draw();
   }
 
+  const many = c => c.auto ? `${c.n}–${c.n * 3}` : c.n;
   const SUB = {
-    service: c => `${c.n} × ${c.size}${c.auto ? ', tự co giãn' : ''}`, worker: c => `${c.n} × ${c.size}${c.auto ? ', tự co giãn' : ''}`, ws: c => `${c.n} instance`, gateway: c => `${c.n} instance`, limiter: c => `${c.n} instance`, stream: c => `${c.n} instance`,
-    sql: c => `Cỡ ${c.size}${c.rep ? `, ${c.rep} replica` : ''}${c.sh > 1 ? `, ${c.sh} shard` : ''}`, nosql: c => `${c.n} node, RF ${c.rf}`, redis: c => ({ cache: 'Cache', counter: 'Bộ đếm', store: 'Kho đọc' }[c.role]) + (c.n > 1 ? `, ${c.n} node` : ''),
-    kafka: c => `${c.part} partition`, queue: c => c.mode === 'fifo' ? 'FIFO' : 'Standard', lock: c => c.ttl === 'none' ? 'Không hết hạn' : 'Có TTL', cdn: c => `Hit ${c.ttl}%`, search: c => `${c.n} node`, scheduler: c => c.ha ? 'Có dự phòng' : 'Một bản',
+    service: c => `${many(c)} máy cỡ ${c.size}`, worker: c => `${many(c)} máy cỡ ${c.size}`, ws: c => `${many(c)} máy`, gateway: c => `${c.n} máy`, limiter: c => `${c.n} máy`, stream: c => `${c.n} máy`,
+    sql: c => `${c.sh > 1 ? c.sh + ' shard' : 'Máy'} cỡ ${c.size}${c.rep ? `, ${c.rep} bản sao` : ''}`, nosql: c => `${c.n} máy, ${c.rf} bản sao`, redis: c => ({ cache: `Có sẵn ${{ 10: 70, 60: 85, 600: 95 }[c.ttl]}%`, counter: 'Bộ đếm', store: 'Kho dựng sẵn' }[c.role]) + (c.n > 1 ? `, ${c.n} máy` : ''),
+    kafka: c => `${c.part} partition`, queue: c => c.mode === 'fifo' ? 'Giữ thứ tự' : 'Không giữ thứ tự', lock: c => c.ttl === 'none' ? 'Không hết hạn' : 'Có TTL', cdn: c => `Có sẵn ${c.ttl}% file`, search: c => `${c.n} máy`, scheduler: c => c.ha ? 'Có dự phòng' : 'Một bản',
   };
 
   /* ---------- mảnh nhỏ ---------- */
-  const Glyph = ({ t }) => html`<span class="gl" style=${{ '--c': `var(--${E.TYPES[t].cat})` }}><svg viewBox="0 0 24 24" dangerouslySetInnerHTML=${{ __html: ICON[t] }} /></span>`;
+  const Glyph = ({ t }) => html`<span class="gl" style=${{ '--c': `var(--${E.TYPES[t].hue || E.TYPES[t].cat})` }}><svg viewBox="0 0 24 24" dangerouslySetInnerHTML=${{ __html: ICON[t] }} /></span>`;
   const MK = { ok: 'M2 6.5l2.7 2.7L10 3', fail: 'M3 3l6 6M9 3l-6 6', warn: 'M6 2.5v4M6 9.5v.1', na: 'M3 6h6' }, MKN = { ok: 'Đạt', fail: 'Chưa đạt', warn: 'Cần xem', na: 'Chưa áp dụng' };
   const Mark = ({ s }) => html`<span class="st ${s}" role="img" aria-label=${MKN[s]}><svg viewBox="0 0 12 12"><path d=${MK[s]} /></svg></span>`;
   const Btn = ({ on, main, id, children }) => html`<button id=${id} class=${main ? 'btn main' : 'btn'} onClick=${on}>${children}</button>`;
@@ -229,44 +239,111 @@
     const c = h ? Math.max(24, Math.abs(x2 - x1) * .45) : Math.max(20, Math.abs(y2 - y1) * .45);
     return { d: `M${x1} ${y1}C${x1 + h * c} ${y1 + v * c} ${x2 - h * c} ${y2 - v * c} ${x2} ${y2}`, x: (x1 + x2) / 2, y: (y1 + y2) / 2 };
   }
-  function Wire({ e, a, b }) {
+  /* mỗi dây đang làm gì: [chữ ngắn trên dây, câu đầy đủ khi xem từng bước] */
+  function say(a, b, e, f) {
+    const r = f ? f.r + f.s : 0, w = f ? f.w : 0, A = a.name, B = b.name, bg = ['worker', 'stream', 'scheduler'].includes(a.type), db = ['sql', 'nosql'];
+    const cached = G().edges.some(x => x.a === a.id && (n => n && n.type === 'redis' && n.cfg.role === 'cache')(node(x.b)));
+    switch (b.type) {
+      case 'cdn': return ['lấy file tĩnh', `Ảnh, CSS, video lấy từ ${B} ở gần người dùng, không chạm tới server.`];
+      case 'dns': return ['hỏi địa chỉ', `${B} chỉ đường tới region gần nhất còn sống.`];
+      case 'lb': return ['', `Request đi vào ${B}. Nó chọn một máy đang rảnh để giao việc.`];
+      case 'gateway': return ['', `Request đi vào ${B}, nơi kiểm tra đăng nhập, hạn mức và chọn service phù hợp.`];
+      case 'limiter': return ['xét hạn mức', `${B} kiểm tra người này có gọi quá nhiều không.`];
+      case 'service': case 'ws': return a.type === 'lb' ? ['chia đều', `${A} giao request cho một máy của ${B}.`] : a.type === 'gateway' ? [r && !w ? 'lượt đọc' : w && !r ? 'lượt ghi' : 'chuyển tiếp', `${A} chuyển ${r && !w ? 'lượt đọc' : w && !r ? 'lượt ghi' : 'request'} cho ${B}.`] : a.type === 'client' ? ['gọi thẳng', `Người dùng gọi thẳng vào ${B}, không có gì chia tải ở giữa.`] : ['gọi', `${A} gọi ${B} và chờ kết quả.`];
+      case 'redis': return ['limiter', 'gateway'].includes(a.type) ? ['trừ hạn mức', `${A} trừ hạn mức của người dùng trong ${B}. Mọi máy dùng chung con số này.`] : b.cfg.role === 'counter' ? ['cộng bộ đếm', `${A} tăng hoặc giảm bộ đếm trong ${B} bằng một lệnh không thể bị chen ngang.`] : b.cfg.role === 'store' ? bg ? ['ghi sẵn', `${A} ghi sẵn kết quả vào ${B} để lúc đọc không phải tính lại.`] : ['đọc bản dựng sẵn', `${A} đọc kết quả đã dựng sẵn trong ${B}.`] : ['tìm trong cache', `${A} tìm trong ${B} trước. Có sẵn thì trả lời ngay.`];
+      case 'sql': case 'nosql': return a.type === 'redis' ? ['cache không có', `${A} không có dữ liệu thì đọc từ ${B}.`] : bg ? r && !w ? ['tra cứu', `${A} tra cứu trong ${B}.`] : ['ghi kết quả', `${A} ghi kết quả vào ${B}.`] : r && w ? [cached ? 'cache thiếu và lượt ghi' : 'đọc và ghi', cached ? `${A} đọc ${B} khi cache không có, và ghi mọi thay đổi vào đây.` : `${A} đọc và ghi trực tiếp vào ${B}.`] : r ? [cached ? 'không có trong cache' : 'đọc', cached ? `Cache không có thì ${A} mới đọc ${B}, rồi cất vào cache cho lần sau.` : `${A} đọc từ ${B}.`] : ['ghi', `${A} lưu thay đổi vào ${B}.`];
+      case 'search': return bg || db.includes(a.type) ? ['cập nhật index', `${A} cập nhật dữ liệu tìm kiếm trong ${B}.`] : ['tìm kiếm', `${A} tìm theo từ khoá trong ${B}.`];
+      case 'blob': return a.type === 'cdn' ? ['lấy bản gốc', `${A} chưa có file thì lấy từ ${B} một lần rồi giữ lại.`] : r && !w ? ['lấy file', `${A} lấy file từ ${B}.`] : ['lưu file', `${A} lưu file vào ${B}.`];
+      case 'lock': return ['giữ khoá', `${A} xin khoá ở ${B} để không ai làm cùng việc này cùng lúc.`];
+      case 'queue': case 'kafka': return db.includes(a.type) ? ['phát thay đổi', `Mỗi thay đổi trong ${A} được đọc ra và phát vào ${B} (CDC).`] : a.type === 'blob' ? ['báo có file', `${A} báo có file mới vào ${B}.`] : ['xếp hàng', `${A} đưa việc vào ${B} rồi trả lời ngay, không chờ làm xong.`];
+      case 'pubsub': return ['chuyển tin', `${A} phát tin qua ${B} tới các server khác.`];
+      case 'worker': case 'stream': return ['lấy việc', `${B} lấy từng việc từ ${A} theo tốc độ của nó.`];
+      case 'scheduler': return ['việc đến hạn', `${B} lấy các việc sắp đến giờ từ ${A}.`];
+      case 'external': return ['gọi ra ngoài', `${A} gọi ${B}. Bên này chậm hay sập là ngoài tầm kiểm soát.`];
+      case 'dlq': return ['message hỏng', `Message thử nhiều lần vẫn lỗi được chuyển sang ${B}.`];
+      case 'monitor': return ['số liệu', `${A} gửi số liệu và log về ${B}.`];
+      default: return ['', `${A} gọi ${B}.`];
+    }
+  }
+  const wrap = (t, n) => { const o = ['']; for (const w of t.split(' ')) { const l = o[o.length - 1]; if (l && (l + ' ' + w).length > n) o.push(w); else o[o.length - 1] = (l + ' ' + w).trim(); } return o.filter(Boolean); };
+  function Wire({ e, a, b, tr }) {
     const s = cur(), c = curve(anchor(a, b)), f = s.edge[e.id], v = f ? f.s + f.r + f.w : 0, lg = Math.log10(v + 1), on = e.id === edgeSel;
     const as = ['queue', 'kafka', 'pubsub', 'dlq', 'monitor'].includes(b.type) || ['queue', 'kafka', 'pubsub'].includes(a.type);
     const tag = { read: 'đọc ', write: 'ghi ', none: 'tắt' }[e.t] || '', bad = s.node[b.id] && s.node[b.id].u > 1.001;
-    return html`<g><path class=${`w${as ? ' async' : ''}${v ? '' : ' idle'}${on ? ' sel' : ''}`} d=${c.d} stroke-width=${on ? 2.6 : 1.4} marker-end="url(#ar)" />
-      ${v > 0 && html`<path class=${bad ? 'dash bad' : 'dash'} d=${c.d} stroke-width=${(2.4 + lg * .55).toFixed(1)} style=${{ animationDuration: Math.max(.25, 1.9 - lg * .3).toFixed(2) + 's' }} />`}
+    const side = Math.abs(b.x - a.x) <= W * .75, wide = view.k >= .72 && (side || Math.abs(b.x - a.x) - W >= 76), words = wide ? [...wrap(say(a, b, e, f)[0], 13), v && b.type !== 'dlq' ? fmt(v) + '/s' : ''].filter(Boolean) : [], lx = side ? c.x + 9 : c.x, ly = side ? c.y + 5 : c.y - (Math.abs(b.y - a.y) < 30 ? words.length * 8 + 2 : -4);
+    return html`<g class=${tr ? tr.on ? 't-on' : tr.n ? 't-past' : 't-dim' : ''}><path class=${`w${as ? ' async' : ''}${v ? '' : ' idle'}${on ? ' sel' : ''}`} d=${c.d} stroke-width=${on || (tr && tr.on) ? 2.6 : 1.4} marker-end="url(#ar)" />
+      ${(tr ? tr.on : v > 0) && html`<path class=${bad ? 'dash bad' : 'dash'} d=${c.d} stroke-width=${(2.4 + lg * .55).toFixed(1)} style=${{ animationDuration: Math.max(.25, 1.9 - lg * .3).toFixed(2) + 's' }} />`}
       <path class="hit" data-e=${e.id} d=${c.d} />
-      ${b.type !== 'dlq' && (v > 0 || e.t === 'none') && html`<text class="wl" x=${c.x} y=${c.y - 7}>${tag}${v ? fmt(v) : ''}</text>`}</g>`;
+      ${tr ? tr.n > 0 && html`<g class="num"><circle cx=${c.x} cy=${c.y} r="12" /><text x=${c.x} y=${c.y + 4.5} text-anchor="middle">${tr.n}</text></g>` : wide ? words.map((t, i) => html`<text class=${i === words.length - 1 && v ? 'wl nb' : 'wl'} x=${lx} y=${ly + (i - (words.length - 1) / 2) * 16} style=${side ? 'text-anchor:start' : ''}>${t}</text>`) :
+        b.type !== 'dlq' && (v > 0 || e.t === 'none') && html`<text class="wl" x=${c.x} y=${c.y - 7}>${tag}${v ? fmt(v) : ''}</text>`}</g>`;
   }
-  function Node({ n }) {
+  function Node({ n, tr }) {
     const r = cur().node[n.id], bg = ['worker', 'stream'].includes(n.type), u = r ? r.u : 0, hot = u > 1.001 && !n.off, over = hot && !bg, lag = hot && bg;
     const sub = n.off ? 'Đang tắt' : over ? `Quá tải ${pct(u, 0)}` : lag ? `Tồn +${fmt(r.backlog)}/s` : n.type === 'client' ? fmt(r ? r.load : 0) + ' req/s' : SUB[n.type] ? SUB[n.type](n.cfg) : '';
     const bar = r && r.load > 0 && r.cap !== Infinity && n.type !== 'client', drop = drag && drag.k === 'wire' && drag.over === n.id && n.id !== drag.a;
-    const cls = ['nd', sel.has(n.id) && 'sel', over && 'over', lag && 'lag', n.off && 'dead', marks.has(n.id) && 'mark', drop && 'drop'].filter(Boolean).join(' ');
+    const cls = ['nd', sel.has(n.id) && 'sel', over && 'over', lag && 'lag', n.off && 'dead', marks.has(n.id) && 'mark', drop && 'drop', tr].filter(Boolean).join(' ');
     return html`<div class=${cls} tabindex="0" data-id=${n.id} aria-label=${n.name + ', ' + sub} style=${{ left: n.x + 'px', top: n.y + 'px' }}>
       <${Glyph} t=${n.type} /><div><b>${n.name}</b>${sub && html`<small>${sub}</small>`}</div>
-      ${bar && html`<div class="bar"><i style=${{ width: clamp(u * 100, 2, 100) + '%' }} /></div>`}
+      ${bar && html`<div class="bar" title="Phần trăm công suất đang dùng"><i style=${{ width: clamp(u * 100, 2, 100) + '%' }} /></div><em title="Phần trăm công suất đang dùng">${u > 9.99 ? '>999%' : u > 0 && u < .01 ? '<1%' : pct(u, 0)}</em>`}
       ${!['dlq', 'monitor'].includes(n.type) && html`<span class="port" data-port="1" />`}</div>`;
   }
   function Canvas() {
-    const ref = useRef(), g = G(), by = Object.fromEntries(g.nodes.map(n => [n.id, n])), d = drag;
+    const ref = useRef(), g = G(), by = Object.fromEntries(g.nodes.map(n => [n.id, n])), d = drag, T = tour && tourState();
     useLayoutEffect(() => {
       const el = ref.current, ro = new ResizeObserver(() => { if (!touched) fit(); }); ro.observe(el);
       el.addEventListener('wheel', wheel, { passive: false }); return () => { ro.disconnect(); el.removeEventListener('wheel', wheel); };
     }, []);
     return html`<section id="cv" ref=${ref} aria-label="Bảng vẽ" class=${d && d.k === 'pan' ? 'pan' : ''} onPointerDown=${down} onPointerMove=${move} onPointerUp=${up} onPointerCancel=${up}
       style=${{ backgroundSize: `${22 * view.k}px ${22 * view.k}px`, backgroundPosition: `${view.x}px ${view.y}px` }}>
-      <div id="world" style=${{ transform: `translate(${view.x}px,${view.y}px) scale(${view.k})` }}>
+      <div id="world" class=${tour && !drag ? 'glide' : ''} style=${{ transform: `translate(${view.x}px,${view.y}px) scale(${view.k})` }}>
         <svg id="wires"><defs><marker id="ar" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L8 4L0 8z" fill="context-stroke" /></marker></defs>
-          <g>${g.edges.map(e => by[e.a] && by[e.b] && html`<${Wire} key=${e.id} e=${e} a=${by[e.a]} b=${by[e.b]} />`)}</g>
+          <g>${g.edges.map(e => by[e.a] && by[e.b] && html`<${Wire} key=${e.id} e=${e} a=${by[e.a]} b=${by[e.b]} tr=${T && T.edge(e)} />`)}</g>
           ${d && d.k === 'wire' && d.p && html`<path class="w sel" d=${`M${d.x} ${d.y}L${d.p.x} ${d.p.y}`} stroke-width="2" marker-end="url(#ar)" />`}</svg>
-        <div id="nodes">${g.nodes.map(n => html`<${Node} key=${st.pid + n.id} n=${n} />`)}</div>
+        <div id="nodes">${g.nodes.map(n => html`<${Node} key=${st.pid + n.id} n=${n} tr=${T && T.node(n)} />`)}</div>
       </div>
       ${!g.nodes.length && html`<div id="empty"><p>Bảng đang trống.<br />Kéo "Người dùng" từ thư viện vào đây để bắt đầu.</p></div>`}
       ${d && d.k === 'rub' && html`<div id="rub" style=${d.box} />`}
-      <p id="tip">Kéo chấm tròn bên phải một thành phần để nối dây</p>
-      <div id="zoom"><button aria-label="Thu nhỏ" onClick=${() => zoomAt(1 / 1.2, ...mid())}>−</button><button onClick=${() => { touched = false; fit(); }}>Vừa khung</button><button aria-label="Phóng to" onClick=${() => zoomAt(1.2, ...mid())}>+</button></div>
+      ${!tour && g.nodes.length > 1 && html`<button id="go" onClick=${() => tourList().some(t => startTour(t, true)) || toast('Nối Người dùng tới các thành phần trước đã.')}><svg width="13" height="13" viewBox="0 0 12 12" fill="currentColor"><path d="M2 1l9 5-9 5z" /></svg>Xem từng bước</button>`}
+      ${tour ? html`<${Tour} />` : html`<p id="tip">Kéo chấm tròn bên phải một thành phần để nối dây</p>`}
+      <div id="zoom" hidden=${!!tour}><button aria-label="Thu nhỏ" onClick=${() => zoomAt(1 / 1.2, ...mid())}>−</button><button onClick=${() => { touched = false; fit(); }}>Vừa khung</button><button aria-label="Phóng to" onClick=${() => zoomAt(1.2, ...mid())}>+</button></div>
     </section>`;
+  }
+
+  /* ---------- xem từng bước ---------- */
+  function autoSteps(cls) {
+    const s = cur(), by = s.ix.by, used = new Set(), out = [], rank = { limiter: 0, redis: 1, lock: 2, cdn: 3, sql: 5, nosql: 5, search: 4, external: 6, service: 6, queue: 8, kafka: 8, pubsub: 8, dlq: 11, monitor: 12 };
+    const has = e => { const f = s.edge[e.id]; return f && (cls === 'r' ? f.r + f.s : f.w) > 0; };
+    const walk = id => { for (const e of s.ix.fwd[id].filter(has).sort((a, b) => (rank[by[a.b].type] ?? 7) - (rank[by[b.b].type] ?? 7))) { if (used.has(e.id) || out.length > 24) continue; used.add(e.id); out.push([e.a + '>' + e.b, say(by[e.a], by[e.b], e, cls === 'r' ? { r: 1, s: 0, w: 0 } : { r: 0, s: 0, w: 1 })[1]]); walk(e.b); } };
+    G().nodes.filter(n => n.type === 'client').forEach(n => walk(n.id)); return out;
+  }
+  const edgeAt = (g, ref) => g.edges.find(e => e.a + '>' + e.b === ref), fitsIn = (g, F) => F.s.every(([r]) => r[0] === '@' ? g.nodes.some(n => n.id === r.slice(1)) : edgeAt(g, r));
+  /* kịch bản viết tay chạy trên bài của bạn nếu đủ dây, không thì mượn lời giải mẫu */
+  function tourList() {
+    const p = P(), mine = st.d[st.pid] || G(), L = (FLOWS[p.id] || []).map(F => ({ title: F.n, steps: F.s, sol: !fitsIn(mine, F) }));
+    const own = [p.ctx.read > 0 && { title: 'Bài của bạn: một lượt đọc', auto: 'r' }, p.ctx.read < 1 && { title: 'Bài của bạn: một lượt ghi', auto: 'w' }].filter(Boolean);
+    return L.length && !L[0].sol ? L : [...own, ...L];
+  }
+  function startTour(t, quiet) {
+    const was = tour; tour = null; let g = null, steps = t.steps;
+    if (t.sol) g = solOf(P());
+    if (t.auto) { rev++; steps = autoSteps(t.auto); }
+    if (!steps.length) { tour = was; rev++; return !quiet && toast(t.auto === 'r' ? 'Chưa có lượt đọc nào đi qua dây.' : 'Chưa có lượt ghi nào đi qua dây.'); }
+    tour = { title: t.title, steps, i: 0, g }; sel = new Set(); edgeSel = null; marks = new Set(); st.mul = 1; rev++; dirty = true; touched = false; draw(); fit(); return true;
+  }
+  const stopTour = () => { tour = null; rev++; dirty = true; touched = false; draw(); fit(); };
+  const goStep = d => { tour.i = clamp(tour.i + d, 0, tour.steps.length - 1); touched = false; draw(); fit(); };
+  function tourState() {
+    const g = G(), nth = {}, near = new Set(), past = new Set();
+    tour.steps.slice(0, tour.i + 1).forEach(([r], i) => { const now = i === tour.i, ids = r[0] === '@' ? [r.slice(1)] : r.split('>'); ids.forEach(x => (now ? near : past).add(x)); if (r[0] !== '@' && (now || !(r in nth))) nth[r] = i + 1; });
+    const at = tour.steps[tour.i][0];
+    return { edge: e => { const r = e.a + '>' + e.b; return { on: r === at, n: nth[r] || 0 }; }, node: n => near.has(n.id) ? 't-on' : past.has(n.id) ? 't-past' : 't-dim', g };
+  }
+  function Tour() {
+    const L = tourList(), t = tour, last = t.i === t.steps.length - 1;
+    return html`<div id="tour" role="region" aria-label="Xem từng bước">
+      <div class="th"><select id="tourPick" aria-label="Chọn luồng" value=${String(L.findIndex(x => x.title === t.title))} onChange=${e => startTour(L[+e.target.value])}>${L.map((x, i) => html`<option value=${String(i)}>${x.title}${x.sol ? ' (lời giải mẫu)' : ''}</option>`)}</select><button aria-label="Đóng" onClick=${stopTour}>×</button></div>
+      <p aria-live="polite"><b>${t.i + 1}/${t.steps.length}</b> ${t.steps[t.i][1]}</p>
+      <div class="tb"><button class="btn" id="tPrev" disabled=${t.i === 0} onClick=${() => goStep(-1)}>Lùi</button><button class="btn main" id="tNext" onClick=${() => last ? stopTour() : goStep(1)}>${last ? 'Xong' : 'Bước tiếp'}</button></div></div>`;
   }
 
   /* chuột và cảm ứng */
@@ -274,11 +351,11 @@
   const two = () => { const [a, b] = [...ptr.values()]; return { d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), mx: (a.clientX + b.clientX) / 2, my: (a.clientY + b.clientY) / 2 }; };
   const under = ev => { const e = document.elementsFromPoint(ev.clientX, ev.clientY).find(e => e.closest('.nd')); return e && e.closest('.nd').dataset.id; };
   function down(ev) {
-    if (ev.target.closest('#zoom')) return;
+    if (ev.target.closest('#zoom,#tour,#go')) return;
     ptr.set(ev.pointerId, ev); ev.currentTarget.setPointerCapture(ev.pointerId);
     if (ptr.size === 2) { if (drag && drag.k === 'node' && drag.moved) commitMove(drag); drag = { k: 'pinch', ...two() }; return draw(); }
-    const nd = ev.target.closest('.nd'), he = ev.target.closest('.hit'), p = toW(ev.clientX, ev.clientY), at = { sx: ev.clientX, sy: ev.clientY };
-    if (ev.target.dataset.port) { const n = node(nd.dataset.id); drag = { k: 'wire', a: n.id, x: n.x + W, y: n.y + hOf(n.id) / 2 }; }
+    const nd = !tour && ev.target.closest('.nd'), he = !tour && ev.target.closest('.hit'), p = toW(ev.clientX, ev.clientY), at = { sx: ev.clientX, sy: ev.clientY };
+    if (nd && ev.target.dataset.port) { const n = node(nd.dataset.id); drag = { k: 'wire', a: n.id, x: n.x + W, y: n.y + hOf(n.id) / 2 }; }
     else if (nd) {
       const id = nd.dataset.id; nd.focus({ preventScroll: true });
       if (ev.shiftKey) { sel = new Set(sel); sel.has(id) ? sel.delete(id) : sel.add(id); } else if (!sel.has(id)) sel = new Set([id]);
@@ -304,7 +381,7 @@
   function up(ev) {
     if (!ptr.delete(ev.pointerId)) return; const d = drag; if (!d || (d.k === 'pinch' && ptr.size)) return; drag = null;
     if (d.k === 'node') { if (d.moved) commitMove(d); else { st.tab = 'cfg'; marks = new Set(); } }
-    if (d.k === 'pan' && !d.moved) { sel = new Set(); edgeSel = null; marks = new Set(); }
+    if (d.k === 'pan' && !d.moved && !tour) { sel = new Set(); edgeSel = null; marks = new Set(); }
     if (d.k === 'rub') { const b = toW(ev.clientX, ev.clientY), [x0, x1] = [d.p.x, b.x].sort((m, n) => m - n), [y0, y1] = [d.p.y, b.y].sort((m, n) => m - n); sel = new Set(G().nodes.filter(n => n.x < x1 && n.x + W > x0 && n.y < y1 && n.y + H > y0).map(n => n.id)); edgeSel = null; if (sel.size) st.tab = 'cfg'; }
     draw();
     if (d.k === 'wire' && ev.type === 'pointerup') { const o = under(ev); o && o !== d.a ? connect(d.a, o) : toast('Kéo từ chấm tròn rồi thả lên một thành phần khác để nối.'); }
@@ -316,7 +393,7 @@
   }
 
   /* ---------- bảng bên ---------- */
-  const TABS = [['brief', 'Đề bài'], ['grade', 'Chấm'], ['tests', 'Sự cố'], ['topics', 'Chủ đề'], ['cfg', 'Cấu hình']];
+  const TABS = [['brief', 'Đề bài'], ['grade', 'Chấm'], ['tests', 'Sự cố'], ['topics', 'Kiến thức'], ['cfg', 'Cấu hình']];
   function Side() {
     const View = { brief: P().id === 'free' ? FreeBrief : P().custom ? MyBrief : Brief, grade: Grade, tests: Tests, topics: Topics, cfg: Config }[st.tab] || Brief;
     const key = st.pid + st.tab + (st.tab === 'cfg' ? [...sel] + edgeSel : ''); // đổi key thì cuộn về đầu
@@ -329,8 +406,10 @@
     return html`<h2>${p.n}</h2><p class="mute" style="margin-bottom:12px">${p.orig.startsWith('Bài') ? html`${p.orig}. Đọc thêm: <${Link} u=${p.u}>Multi-step processes<//>` : html`Tham khảo: <${Link} u=${p.u}>${p.orig} trên Hello Interview<//>`}</p><p>${p.story}</p>
       <h3>Yêu cầu</h3><ul class="req">${p.req.map(r => html`<li>${r}</li>`)}</ul>
       <${Facts} rows=${[['Lượng truy cập', fmt(c.rps) + '/s'], ['Đọc / ghi', `${Math.round(c.read * 100)} / ${Math.round(100 - c.read * 100)}`], ['Cao điểm', c.spike + '×'], ['File tĩnh', pct(c.stat, 0)], ['Khả dụng', pct(p.sla.a, 1)], ['Nhất quán', c.strong ? 'Mạnh' : 'Sau cùng']]} />
-      <h3>Phải giải được</h3><p>${p.need.map(k => topic(k).n).join(', ')}.</p>
+      <h3>Kiến thức cần biết</h3><p class="mute" style="margin-bottom:8px">Bấm vào từng mục để đọc giải thích và ví dụ.</p><${Chips} of=${(KNOW[p.id] || []).map(k => ['kn-' + k, CONCEPTS.find(c => c.k === k).n])} />
+      <h3>Phải giải được</h3><${Chips} of=${p.need.map(k => ['tp-' + k, topic(k).n])} />
       <div class="btns"><${Btn} main on=${() => setTab('grade')}>Xem còn thiếu gì<//><${Btn} on=${act.sol}>Lời giải mẫu<//><${Btn} on=${act.reset}>Làm lại từ đầu<//></div>
+      <h3>Request đi thế nào</h3><p class="mute" style="margin-bottom:8px">Xem từng bước kèm giải thích. Phần này lộ lời giải, nên tự vẽ trước rồi hãy xem.</p><div class="chips">${tourList().filter(t => t.steps).map(t => html`<button class="chip" onClick=${() => startTour(t)}>${t.title}</button>`)}</div>
       <h3>Gợi ý</h3>${p.hints.map((h, i) => html`<${Fold} q=${'Gợi ý ' + (i + 1)}>${h}<//>`)}
       <h3>Người phỏng vấn sẽ hỏi tiếp</h3>${p.why.map(([q, a]) => html`<${Fold} q=${q}>${a}<//>`)}`;
   }
@@ -372,14 +451,19 @@
       })}`;
   }
   function Topics() {
-    const p = P(), T = grade().T;
-    return GROUPS.map((g, i) => html`<h2 style=${i ? 'margin-top:30px' : ''}>${g.n}</h2><p class="mute" style="margin-bottom:10px">${g.q}</p>
+    const p = P(), T = grade().T, need = KNOW[p.id] || [], more = CONCEPTS.filter(c => !need.includes(c.k));
+    const card = c => html`<${Fold} id=${'kn-' + c.k} key=${c.k} q=${c.n}><p>${c.d}</p><p class="eg"><b>Ví dụ.</b> ${c.eg}</p><p><b>Cần nhớ.</b> ${c.r}</p>${c.u && html`<p style="margin-top:10px"><${Link} u=${c.u}>Đọc thêm trên Hello Interview<//></p>`}<//>`;
+    return html`${need.length > 0 && html`<h2>Nền tảng cho bài này</h2><p class="mute" style="margin-bottom:10px">Đọc các mục này trước khi bắt tay vẽ.</p>${need.map(k => card(CONCEPTS.find(c => c.k === k)))}<div style="height:30px" />`}
+      ${GROUPS.map((g, i) => html`<h2 style=${i ? 'margin-top:30px' : ''}>${g.n}</h2><p class="mute" style="margin-bottom:10px">${g.q}</p>
       ${TOPICS.filter(t => t.g === g.id).map(t => {
         const r = T[t.k], extra = graded(p) && !p.need.includes(t.k);
         return html`<${Fold} id=${'tp-' + t.k} key=${t.k} q=${html`<${Mark} s=${extra && r.st === 'fail' ? 'na' : r.st} /><span>${t.n}${extra && html` <span class="mute" style="font-weight:400">không bắt buộc</span>`}</span>`}>
-          <p>${r.why}</p><h3 style="margin-top:12px">Cách làm</h3><p>${t.how}</p><h3 style="margin-top:12px">Đánh đổi</h3><p>${t.trade}</p><p style="margin-top:10px"><${Link} u=${t.u}>Đọc thêm trên Hello Interview<//></p><//>`;
-      })}`);
+          <p>${DEFS[t.k][0]}</p><p class="eg"><b>Ví dụ.</b> ${DEFS[t.k][1]}</p><h3 style="margin-top:12px">Trong thiết kế của bạn</h3><p>${r.why}</p><h3 style="margin-top:12px">Cách làm trong app</h3><p>${t.how}</p><h3 style="margin-top:12px">Đánh đổi</h3><p>${t.trade}</p><p style="margin-top:10px"><${Link} u=${t.u}>Đọc thêm trên Hello Interview<//></p><//>`;
+      })}`)}
+      <h2 style="margin-top:30px">Nền tảng khác</h2><p class="mute" style="margin-bottom:10px">Dùng cho các bài còn lại.</p>${more.map(card)}`;
   }
+  const learn = id => { st.tab = 'topics'; save(); draw(); const d = document.getElementById(id); if (d) { d.open = true; d.scrollIntoView({ block: 'start' }); } };
+  const Chips = ({ of }) => html`<div class="chips">${of.map(([id, n]) => html`<button class="chip" onClick=${() => learn(id)}>${n}</button>`)}</div>`;
   function Field({ f, n }) {
     const id = 'c-' + f.k, v = n.cfg[f.k], set = x => x === n.cfg[f.k] ? draw() : edit(() => { n.cfg[f.k] = x; }), help = f.help && html`<small>${f.help}</small>`;
     if (f.kind === 'bool') return html`<div class="f b"><label for=${id}>${f.label}</label><input type="checkbox" id=${id} checked=${v} onChange=${e => set(e.target.checked)} />${help}</div>`;
@@ -490,11 +574,11 @@
   function png() {
     const N = G().nodes; if (!N.length) return toast('Bảng đang trống.');
     const x0 = Math.min(...N.map(n => n.x)) - 40, y0 = Math.min(...N.map(n => n.y)) - 40, w = Math.max(...N.map(n => n.x + W)) + 40 - x0, h = Math.max(...N.map(n => n.y + H)) + 40 - y0, by = Object.fromEntries(N.map(n => [n.id, n]));
-    const C = { edge: '#1f5fae', compute: '#0c0d0e', data: '#0a7568', async: '#7442b5', ops: '#77601a' };
+    const C = { edge: '#1f5fae', compute: '#0c0d0e', data: '#0a7568', async: '#7442b5', ops: '#77601a', cache: '#a3306f' };
     const wrap = t => { const o = ['']; t.split(' ').forEach(a => { (o[o.length - 1] + ' ' + a).length > 15 && o[o.length - 1] ? o.push(a) : o[o.length - 1] = (o[o.length - 1] + ' ' + a).trim(); }); return o.slice(0, 2); };
     let s = `<svg xmlns="http://www.w3.org/2000/svg" width="${w * 2}" height="${h * 2}" viewBox="${x0} ${y0} ${w} ${h}" font-family="sans-serif"><defs><marker id="a" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L8 4L0 8z" fill="#565b63"/></marker></defs><rect x="${x0}" y="${y0}" width="${w}" height="${h}" fill="#e9eaec"/>`;
     for (const e of G().edges) s += `<path d="${curve(anchor(by[e.a], by[e.b])).d}" fill="none" stroke="#565b63" stroke-width="1.6" marker-end="url(#a)"/>`;
-    for (const n of N) { const L = wrap(n.name), hh = hOf(n.id), sub = SUB[n.type] ? SUB[n.type](n.cfg) : ''; s += `<g transform="translate(${n.x} ${n.y})"><rect width="${W}" height="${hh}" rx="9" fill="#fff" stroke="#cfd2d7"/><rect x="10" y="${hh / 2 - 14}" width="28" height="28" rx="6" fill="${C[E.TYPES[n.type].cat]}"/><g transform="translate(15 ${hh / 2 - 9}) scale(.75)" fill="none" stroke="#fff" stroke-width="1.7">${ICON[n.type]}</g>${[...L.map(t => [t, 14, '#0c0d0e']), ...(sub ? [[sub, 12, '#565b63']] : [])].map(([t, z, c], i, A) => `<text x="46" y="${hh / 2 + 5 + (i - (A.length - 1) / 2) * 17}" font-size="${z}" fill="${c}">${esc(t)}</text>`).join('')}</g>`; }
+    for (const n of N) { const L = wrap(n.name), hh = hOf(n.id), sub = SUB[n.type] ? SUB[n.type](n.cfg) : ''; s += `<g transform="translate(${n.x} ${n.y})"><rect width="${W}" height="${hh}" rx="9" fill="#fff" stroke="#cfd2d7"/><rect x="10" y="${hh / 2 - 14}" width="28" height="28" rx="6" fill="${C[E.TYPES[n.type].hue || E.TYPES[n.type].cat]}"/><g transform="translate(15 ${hh / 2 - 9}) scale(.75)" fill="none" stroke="#fff" stroke-width="1.7">${ICON[n.type]}</g>${[...L.map(t => [t, 14, '#0c0d0e']), ...(sub ? [[sub, 12, '#565b63']] : [])].map(([t, z, c], i, A) => `<text x="46" y="${hh / 2 + 5 + (i - (A.length - 1) / 2) * 17}" font-size="${z}" fill="${c}">${esc(t)}</text>`).join('')}</g>`; }
     const im = new Image(); im.onload = () => { const c = Object.assign(document.createElement('canvas'), { width: w * 2, height: h * 2 }); c.getContext('2d').drawImage(im, 0, 0); c.toBlob(b => dl.save({ filename: `thiet-ke-${st.pid}.png`, data: b }).catch(() => toast('Chưa lưu được ảnh.'))); };
     im.onerror = () => toast('Không tạo được ảnh.'); im.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(s + '</svg>');
   }
@@ -512,6 +596,7 @@
     if (ev.key === 'Escape' && menu) { menu = false; draw(); }
     if (/INPUT|TEXTAREA|SELECT/.test(ev.target.tagName) || dialog) return;
     const c = ev.ctrlKey || ev.metaKey, k = ev.key.toLowerCase(), go = f => { ev.preventDefault(); f(); };
+    if (tour && ['arrowright', 'arrowleft', 'escape'].includes(k)) return go(() => k === 'escape' ? stopTour() : goStep(k === 'arrowright' ? 1 : -1));
     if (c && k === 'z') go(ev.shiftKey ? redo : undo);
     else if (c && k === 'y') go(redo);
     else if (c && k === 'd') go(act.dup);

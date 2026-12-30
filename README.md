@@ -19,6 +19,7 @@ Mở `index.html` bằng trình duyệt. Không cần cài đặt hay build. Ch�
 | `app.js` | Giao diện, viết bằng Preact + htm |
 | `engine.js` | Khai báo thành phần, mô phỏng, đánh giá chủ đề, chấm điểm. Không phụ thuộc giao diện |
 | `problems.js` | Nội dung 13 bài toán và 20 chủ đề |
+| `knowledge.js` | Giải thích khái niệm, kiến thức cho từng bài, kịch bản "Xem từng bước" |
 | `vendor/htm-preact.js` | Bản gốc `htm@3.1.1/preact/standalone.umd.js` (htm: Apache-2.0, Preact: MIT) |
 | `test/check.js` | Kiểm tra lời giải mẫu đạt đủ tiêu chí, và thiết kế hỏng phải mất điểm |
 
@@ -41,6 +42,8 @@ Thêm một mục vào mảng `PROBLEMS` trong `problems.js`:
 - `need`: các chủ đề bắt buộc phải đạt
 - `start`: thiết kế ban đầu có lỗi
 - `sol`: lời giải mẫu
+
+Thêm kịch bản từng bước vào `FLOWS` và kiến thức nền vào `KNOW` trong `knowledge.js`, dùng cùng `id`.
 
 Thiết kế khai báo bằng `n` (`id: [loại, cột, hàng, cấu hình, tên]`) và `e` (`'a>b b>c:read'`). Sau đó chạy lại `node test/check.js`.
 

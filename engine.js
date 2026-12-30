@@ -53,7 +53,7 @@ const Engine = (() => {
       sel('key', 'Partition key', 'hash', [['hash', 'Hash theo entity'], ['time', 'Theo thời gian']]),
       sel('cc', 'Chống ghi đè đồng thời', 'none', [['none', 'Không (last write wins)'], ['opt', 'Conditional write']]),
       sel('con', 'Mức nhất quán', 'one', [['one', 'Eventual (ONE)'], ['quorum', 'Quorum (R+W>N)']]), BACKUP] },
-    redis: { n: 'Redis', cat: 'data', d: 'Bộ nhớ trong RAM, khoảng 1 ms. Làm cache, bộ đếm hoặc kho đọc nhanh.', cfg: [
+    redis: { n: 'Redis', cat: 'data', hue: 'cache', d: 'Bộ nhớ trong RAM, khoảng 1 ms. Làm cache, bộ đếm hoặc kho đọc nhanh.', cfg: [
       sel('role', 'Vai trò', 'cache', [['cache', 'Cache'], ['counter', 'Bộ đếm / tồn kho (INCR, Lua)'], ['store', 'Kho đọc dựng sẵn (feed, vị trí)']]),
       sel('ttl', 'TTL', '60', [['10', '10 giây (hit 70%)'], ['60', '60 giây (hit 85%)'], ['600', '10 phút (hit 95%)']]),
       sel('inv', 'Khi dữ liệu gốc đổi', 'ttl', [['ttl', 'Chờ hết TTL'], ['del', 'Xoá key sau khi ghi DB'], ['thru', 'Write-through']]),
@@ -662,7 +662,8 @@ const Engine = (() => {
 
   /* dựng đồ thị từ khai báo ngắn: nodes {id:[type,col,row,cfg,name]}, edges 'a>b a>c:read' */
   function build(d) {
-    const nodes = Object.entries(d.n).map(([id, [type, c, r, cfg, name]]) => ({ id, type, x: 40 + c * 206, y: 40 + r * 128, name: name || TYPES[type].n, cfg: { ...defaults(type), ...(cfg || {}) } }));
+    const step = Math.max(...Object.values(d.n).map(x => x[1])) > 4 ? 214 : 252; // sơ đồ ngắn thì giãn ra để có chỗ ghi chữ trên dây
+    const nodes = Object.entries(d.n).map(([id, [type, c, r, cfg, name]]) => ({ id, type, x: Math.round((40 + c * step) / 2) * 2, y: Math.round((40 + r * 132) / 2) * 2, name: name || TYPES[type].n, cfg: { ...defaults(type), ...(cfg || {}) } }));
     const edges = d.e.trim().split(/\s+/).map((s, i) => { const [p, t] = s.split(':'), [a, b] = p.split('>'); return { id: 'e' + i, a, b, t: t || 'auto' }; });
     return { nodes, edges };
   }

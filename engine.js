@@ -229,7 +229,7 @@ const Engine = (() => {
         const small = n.type === 'stream' ? .01 : n.type === 'worker' && n.cfg.batch ? .1 : 1;
         for (const e of deps) {
           const m = T(e), t = ty(e), R = m !== 'write', W = m !== 'read';
-          const rr = R ? o.r : 0, ww = W ? o.w : 0;
+          const rr = !R ? 0 : m === 'read' && n.type !== 'service' && n.type !== 'ws' ? o.w : o.r, ww = W ? o.w : 0; // worker có dây "chỉ đọc": mỗi message tra cứu một lần
           if (t === 'redis') send(e, 0, rr, ww * small);
           else if (DB.has(t)) send(e, hasBlob || !R ? 0 : o.s, rr * miss * srch, ww * gate * small);
           else if (t === 'search') send(e, 0, rr, m === 'auto' && n.type !== 'worker' && n.type !== 'stream' ? 0 : ww * small);

@@ -1,6 +1,6 @@
 /* Giao diện: Preact + htm. State nằm trong các biến dưới đây; sửa state rồi gọi draw() hoặc change(). */
 {
-  const { html, render, useLayoutEffect, useRef } = htmPreact;
+  const { html, render, useLayoutEffect, useRef, useState } = htmPreact;
   const E = Engine, KEY = 'xuong-he-thong-1', W = 160, H = 74, { fmt, pct } = E;
   const esc = v => String(v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -37,8 +37,14 @@
   let drag = null, pal = null, menu = false, dialog = null, toastMsg = '', dl = null, gw = 600, gh = 74;
   let rev = 0, dirty = true, memo = {};
   const hist = {}, fut = {}, heights = {}, root = document.getElementById('app');
-  const P = () => { const p = PROBLEMS.find(p => p.id === st.pid) || PROBLEMS[0]; return p.id === 'free' && st.ctx ? { ...p, ctx: { ...p.ctx, ...st.ctx } } : p; };
-  const G = () => st.d[st.pid] || (st.d[st.pid] = E.build(P().start));
+  const P = () => { const p = ALL().find(p => p.id === st.pid) || PROBLEMS[0]; return p.id === 'free' && st.ctx ? { ...p, ctx: { ...p.ctx, ...st.ctx } } : p; };
+  const G = () => st.d[st.pid] || (st.d[st.pid] = startOf(P()));
+  /* bài tự tạo: st.mine lưu đề, thiết kế nằm trong st.d như mọi bài khác */
+  const MINE = o => ({ ...o, g: 'M', custom: true, orig: 'Bài của tôi', lv: 0, u: '', extra: [], hints: [], why: [] });
+  const ALL = () => [...PROBLEMS, ...(st.mine || []).map(MINE)];
+  const graded = p => !!p.sol || !!p.custom, hasSol = p => !!(p.sol || p.solG);
+  const startOf = p => p.custom ? { nodes: [{ id: 'u', type: 'client', x: 40, y: 168, name: E.TYPES.client.n, cfg: {}, off: false }], edges: [] } : E.build(p.start);
+  const solOf = p => p.custom ? JSON.parse(JSON.stringify(p.solG)) : E.build(p.sol);
   const node = id => G().nodes.find(n => n.id === id), picked = () => G().nodes.find(n => sel.has(n.id));
   const uid = p => p + Math.random().toString(36).slice(2, 8), topic = k => TOPICS.find(t => t.k === k);
 
@@ -64,11 +70,20 @@
     const edges = (g.edges || []).map(e => ({ id: uid('e'), a: String(e.a).replace(/[^\w-]/g, '_'), b: String(e.b).replace(/[^\w-]/g, '_'), t: ['read', 'write', 'all', 'none'].includes(e.t) ? e.t : 'auto' })).filter(e => ids.has(e.a) && ids.has(e.b) && e.a !== e.b);
     return { nodes, edges };
   }
+  function cleanProblem(o) {
+    const c = o.ctx || {}, s = o.sla || {}, n = (v, d, a, b) => clamp(isFinite(v) && v !== '' && v != null ? +v : d, a, b), t = (v, l) => String(v == null ? '' : v).trim().slice(0, l);
+    const p = { id: /^my-[a-z0-9]+$/.test(o.id) ? o.id : uid('my-'), n: t(o.n, 60) || 'Bài chưa đặt tên', story: t(o.story, 1500), req: (Array.isArray(o.req) ? o.req : []).map(x => t(x, 200)).filter(Boolean).slice(0, 15),
+      ctx: { rps: n(c.rps, 5000, 1, 1e7), read: n(c.read, .8, 0, 1), stat: n(c.stat, 0, 0, 1), spike: n(c.spike, 3, 1, 100), extCap: n(c.extCap, 5000, 1, 1e7), strong: !!c.strong },
+      sla: { r: n(s.r, 100, 1, 60000), w: n(s.w, 200, 1, 60000), a: n(s.a, .999, .9, .9999) }, need: TOPICS.map(x => x.k).filter(k => (o.need || []).includes(k)), budget: Math.round(n(o.budget, 0, 0, 1e6)), solG: null };
+    if (c.rpo === 'region') p.ctx.rpo = 'region';
+    if (o.solG && Array.isArray(o.solG.nodes)) p.solG = clean(o.solG);
+    return p;
+  }
   function load(o) {
     if (!o || typeof o !== 'object') return;
-    st = { ...st, ...o, d: {} };
-    for (const k in o.d || {}) if (PROBLEMS.some(p => p.id === k)) { try { st.d[k] = clean(o.d[k]); } catch (e) { /* bỏ bản lưu hỏng */ } }
-    if (!PROBLEMS.some(p => p.id === st.pid)) st.pid = 'bitly';
+    st = { ...st, ...o, d: {}, mine: (Array.isArray(o.mine) ? o.mine : []).map(cleanProblem) };
+    for (const k in o.d || {}) if (ALL().some(p => p.id === k)) { try { st.d[k] = clean(o.d[k]); } catch (e) { /* bỏ bản lưu hỏng */ } }
+    if (!ALL().some(p => p.id === st.pid)) st.pid = 'bitly';
     st.mul = Math.min(100, Math.max(.1, +st.mul || 1));
   }
 
@@ -83,7 +98,7 @@
   /* thiết kế hoặc đề bài đã đổi: tính lại, lưu, vẽ */
   function change() {
     rev++; dirty = true; const p = P(), r = grade();
-    if (p.sol && r.pass === r.total && !st.solved[p.id] && !(st.seen || {})[p.id]) { st.solved[p.id] = 1; toast('Đạt mọi tiêu chí. Làm tốt lắm.'); }
+    if (graded(p) && r.pass === r.total && !st.solved[p.id] && !(st.seen || {})[p.id]) { st.solved[p.id] = 1; toast('Đạt mọi tiêu chí. Làm tốt lắm.'); }
     save(); draw();
   }
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) { /* chế độ riêng tư */ } };
@@ -93,7 +108,7 @@
   function step(from, to) {
     const a = from[st.pid]; if (!a || !a.length) return;
     (to[st.pid] || (to[st.pid] = [])).push(JSON.stringify(G())); st.d[st.pid] = JSON.parse(a.pop()); rev++;
-    if (from === hist && P().sol && grade().pass < grade().total) seen(false);
+    if (from === hist && graded(P()) && grade().pass < grade().total) seen(false);
     prune(); change();
   }
   const undo = () => step(hist, fut), redo = () => step(fut, hist);
@@ -139,13 +154,18 @@
     off() { edit(() => { const n = picked(); n.off = !n.off; }); },
     flip() { const e = G().edges.find(e => e.id === edgeSel); if (node(e.a).type === 'client') return toast('Người dùng chỉ phát request, không nhận dây vào.'); edit(() => { [e.a, e.b] = [e.b, e.a]; }); },
     clear() { replace({ nodes: [], edges: [] }); },
-    reset() { seen(false); replace(E.build(P().start)); toast('Đã về bản đầu. Hoàn tác để lấy lại bài cũ.'); },
-    sol() { seen(true); st.mul = 1; replace(E.build(P().sol)); toast('Đây là một lời giải trong nhiều cách. Hoàn tác để về bài của bạn.'); },
+    reset() { seen(false); replace(startOf(P())); toast('Đã về bản đầu. Hoàn tác để lấy lại bài cũ.'); },
+    sol() { seen(true); st.mul = 1; replace(solOf(P())); toast('Đây là một lời giải trong nhiều cách. Hoàn tác để về bài của bạn.'); },
     tidy() {
       const ix = E.index(G()), lv = {}; ix.order.forEach(id => { lv[id] = lv[id] || 0; ix.fwd[id].forEach(e => lv[e.b] = Math.max(lv[e.b] || 0, lv[id] + 1)); });
       edit(g => { const col = {}, mx = Math.max(0, ...Object.values(lv)); g.nodes.forEach(n => { const c = lv[n.id] ?? (n.type === 'monitor' ? 1 : mx); (col[c] = col[c] || []).push(n); }); const tall = Math.max(...Object.values(col).map(c => c.length)); for (const c in col) col[c].sort((a, b) => a.y - b.y).forEach((n, i) => { n.x = 40 + c * 206; n.y = 40 + (i + (tall - col[c].length) / 2) * 120; }); }); touched = false; fit();
     },
     json() { dialog = 'json'; draw(); },
+    make() { if (!st.form || st.form.id) st.form = blankForm(); dialog = 'edit'; draw(); },
+    makeFrom() { const c = P().ctx; st.form = { ...blankForm(), rps: c.rps, read: Math.round(c.read * 100), stat: Math.round(c.stat * 100), spike: c.spike, strong: c.strong, copy: true }; dialog = 'edit'; draw(); },
+    editMine() { st.form = toForm(P()); dialog = 'edit'; draw(); },
+    keepSol() { const g = JSON.parse(JSON.stringify(G())); st.mine = st.mine.map(p => p.id === st.pid ? { ...p, solG: g } : p); seen(true); change(); toast('Đã lưu thiết kế này làm lời giải mẫu.'); },
+    removeMine() { const id = st.pid; st.mine = st.mine.filter(p => p.id !== id); for (const o of [st.d, st.solved, st.ran, hist, fut]) delete o[id]; openProblem('free'); toast('Đã xoá bài.'); },
     png,
   };
   function runTest(id) {
@@ -178,7 +198,7 @@
       <button class="ic" id="undo" aria-label="Hoàn tác" title="Hoàn tác (Ctrl Z)" disabled=${!(hist[st.pid] || []).length} onClick=${undo}><${Ic} d="M8 5L4 9l4 4M4 9h10a6 6 0 010 12h-3" /></button>
       <button class="ic" id="redo" aria-label="Làm lại" title="Làm lại (Ctrl Shift Z)" disabled=${!(fut[st.pid] || []).length} onClick=${redo}><${Ic} d="M16 5l4 4-4 4M20 9H10a6 6 0 000 12h3" /></button>
       <span class="sp"></span>
-      ${p.sol && html`<button id="solBtn" class="wide" onClick=${act.sol}>Lời giải mẫu</button>`}
+      ${hasSol(p) && html`<button id="solBtn" class="wide" onClick=${act.sol}>Lời giải mẫu</button>`}
       <button id="gradeBtn" onClick=${() => setTab('grade')}>Chấm bài ${r.pass}/${r.total}</button>
       <button class="ic" id="more" aria-label="Thêm lựa chọn" aria-haspopup="menu" onClick=${e => { e.stopPropagation(); menu = !menu; draw(); }}><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" /></svg></button>
       <claude-people></claude-people><claude-comment></claude-comment><claude-share></claude-share>
@@ -187,7 +207,7 @@
   function Menu() {
     const ref = useRef();
     useLayoutEffect(() => { const el = ref.current, r = document.getElementById('more').getBoundingClientRect(); el.style.top = r.bottom + 6 + 'px'; el.style.left = clamp(r.right - el.offsetWidth, 8, innerWidth - el.offsetWidth - 8) + 'px'; el.querySelector('button').focus(); }, []);
-    const items = [P().sol && ['sol', 'Lời giải mẫu'], ['tidy', 'Tự sắp xếp'], ['reset', 'Làm lại từ đầu'], ['json', 'Xuất / nhập JSON'], dl && ['png', 'Tải ảnh PNG']].filter(Boolean);
+    const items = [['make', 'Tạo bài mới'], hasSol(P()) && ['sol', 'Lời giải mẫu'], ['tidy', 'Tự sắp xếp'], ['reset', 'Làm lại từ đầu'], ['json', 'Xuất / nhập JSON'], dl && ['png', 'Tải ảnh PNG']].filter(Boolean);
     return html`<div id="menu" ref=${ref}>${items.map(([k, n]) => html`<button data-m=${k} onClick=${() => { menu = false; act[k](); draw(); }}>${n}</button>`)}</div>`;
   }
 
@@ -298,7 +318,7 @@
   /* ---------- bảng bên ---------- */
   const TABS = [['brief', 'Đề bài'], ['grade', 'Chấm'], ['tests', 'Sự cố'], ['topics', 'Chủ đề'], ['cfg', 'Cấu hình']];
   function Side() {
-    const View = { brief: P().id === 'free' ? FreeBrief : Brief, grade: Grade, tests: Tests, topics: Topics, cfg: Config }[st.tab] || Brief;
+    const View = { brief: P().id === 'free' ? FreeBrief : P().custom ? MyBrief : Brief, grade: Grade, tests: Tests, topics: Topics, cfg: Config }[st.tab] || Brief;
     const key = st.pid + st.tab + (st.tab === 'cfg' ? [...sel] + edgeSel : ''); // đổi key thì cuộn về đầu
     return html`<aside id="side"><div id="tabs" role="tablist">${TABS.map(([k, n]) => html`<button role="tab" id=${'tab-' + k} aria-selected=${String(st.tab === k)} onClick=${() => setTab(k)}>${n}</button>`)}</div>
       <div id="body" role="tabpanel" key=${key}><${View} /></div></aside>`;
@@ -314,17 +334,27 @@
       <h3>Gợi ý</h3>${p.hints.map((h, i) => html`<${Fold} q=${'Gợi ý ' + (i + 1)}>${h}<//>`)}
       <h3>Người phỏng vấn sẽ hỏi tiếp</h3>${p.why.map(([q, a]) => html`<${Fold} q=${q}>${a}<//>`)}`;
   }
+  const factRows = p => [['Lượng truy cập', fmt(p.ctx.rps) + '/s'], ['Đọc / ghi', `${Math.round(p.ctx.read * 100)} / ${Math.round(100 - p.ctx.read * 100)}`], ['Cao điểm', p.ctx.spike + '×'], ['File tĩnh', pct(p.ctx.stat, 0)], ['Khả dụng', pct(p.sla.a, 2)], ['Nhất quán', p.ctx.strong ? 'Mạnh' : 'Sau cùng']];
+  function MyBrief() {
+    const p = P(), [sure, setSure] = useState(false);
+    return html`<h2>${p.n}</h2>${p.story && html`<p style="white-space:pre-line">${p.story}</p>`}
+      ${p.req.length > 0 && html`<h3>Yêu cầu</h3><ul class="req">${p.req.map(r => html`<li>${r}</li>`)}</ul>`}
+      <${Facts} rows=${factRows(p)} />
+      <h3>Phải giải được</h3><p>${p.need.length ? p.need.map(k => topic(k).n).join(', ') + '.' : 'Chưa chọn chủ đề nào. App chỉ chấm luồng request, tải và độ trễ.'}</p>
+      <div class="btns"><${Btn} main on=${() => setTab('grade')}>Xem còn thiếu gì<//><${Btn} id="editMine" on=${act.editMine}>Sửa đề<//><${Btn} on=${act.keepSol}>${p.solG ? 'Thay lời giải mẫu' : 'Lưu làm lời giải mẫu'}<//>${p.solG && html`<${Btn} on=${act.sol}>Xem lời giải mẫu<//>`}<${Btn} on=${act.reset}>Làm lại từ đầu<//><${Btn} on=${() => sure ? act.removeMine() : setSure(true)}>${sure ? 'Bấm lần nữa để xoá hẳn' : 'Xoá bài này'}<//></div>
+      <p class="mute" style="margin-top:16px">Yêu cầu bằng chữ là để bạn tự đối chiếu, app không đọc hiểu được. App chấm theo lưu lượng, ngưỡng và các chủ đề bạn đã chọn. Gửi bài cho người khác bằng "Xuất / nhập JSON".</p>`;
+  }
   function FreeBrief() {
     const p = P(), c = p.ctx, set = (k, v) => { st.ctx = { ...(st.ctx || {}), [k]: v }; change(); };
     const rows = [['rps', 'Request mỗi giây', c.rps, 1, 1e7, 1], ['read', 'Tỉ lệ đọc (%)', Math.round(c.read * 100), 0, 100, 100], ['stat', 'Tỉ lệ file tĩnh (%)', Math.round(c.stat * 100), 0, 100, 100], ['spike', 'Cao điểm gấp mấy lần', c.spike, 1, 100, 1]];
     return html`<h2>${p.n}</h2><p>${p.story}</p><h3>Lưu lượng</h3>
       ${rows.map(([k, l, v, a, z, div]) => html`<div class="f"><label for=${'cx-' + k}>${l}</label><input id=${'cx-' + k} type="number" inputmode="numeric" min=${a} max=${z} value=${v} onChange=${e => set(k, clamp(+e.target.value || 0, a, z) / div)} /></div>`)}
       <div class="f b"><label for="cx-strong">Cần nhất quán mạnh</label><input type="checkbox" id="cx-strong" checked=${c.strong} onChange=${e => set('strong', e.target.checked)} /></div>
-      <div class="btns"><${Btn} on=${act.clear}>Xoá hết bảng<//><${Btn} on=${act.reset}>Về bản đầu<//></div>`;
+      <div class="btns"><${Btn} main id="makeFrom" on=${act.makeFrom}>Tạo đề bài từ bảng này<//><${Btn} on=${act.clear}>Xoá hết bảng<//><${Btn} on=${act.reset}>Về bản đầu<//></div>`;
   }
   function Grade() {
     const p = P(), r = grade(), show = x => { marks = new Set(x.bad); marks.size ? draw() : toast('Mục này không gắn với riêng thành phần nào.'); };
-    return html`${r.pass === r.total && p.sol && html`<div class="won"><b>Thiết kế đạt mọi tiêu chí.</b><br />Mở tab Đề bài và tự trả lời phần câu hỏi tiếp theo trước khi xem đáp án.</div>`}
+    return html`${r.pass === r.total && graded(p) && html`<div class="won"><b>Thiết kế đạt mọi tiêu chí.</b>${p.sol && html`<br />Mở tab Đề bài và tự trả lời phần câu hỏi tiếp theo trước khi xem đáp án.`}</div>`}
       <div class="score"><b>${r.pass}</b><span>trên ${r.total} tiêu chí</span></div><div class="meter"><i style=${{ width: r.pass / r.total * 100 + '%' }} /></div>
       <p class="mute" style="margin-bottom:12px">Điểm cập nhật theo từng thay đổi. Bấm vào một dòng để tìm thành phần liên quan.</p>
       ${[...r.list.filter(x => !x.ok), ...r.list.filter(x => x.ok)].map(x => html`<button class="ck" key=${x.label || x.topic} onClick=${() => show(x)}><${Mark} s=${x.ok ? 'ok' : 'fail'} /><span><b>${x.label || topic(x.topic).n}</b><small>${x.got}</small></span></button>`)}
@@ -336,7 +366,7 @@
       <div style="margin-bottom:16px"><${Btn} main id="runAll" on=${() => runTest('all')}>Chạy tất cả<//></div>
       ${E.TESTS.map(t => {
         let r = res[t.id];
-        if (r && r.st === 'fail' && t.id === 'order' && p.sol && !p.need.includes('order')) r = { st: 'na', head: 'Thứ tự không được đảm bảo, đề này không cần', body: 'Phép xử lý ở đây không phụ thuộc thứ tự, nên đổi thứ tự lấy khả năng chạy song song là hợp lý.' };
+        if (r && r.st === 'fail' && t.id === 'order' && graded(p) && !p.need.includes('order')) r = { st: 'na', head: 'Thứ tự không được đảm bảo, đề này không cần', body: 'Phép xử lý ở đây không phụ thuộc thứ tự, nên đổi thứ tự lấy khả năng chạy song song là hợp lý.' };
         return html`<div class="xp" key=${t.id}><div><div><b>${t.n}</b><div class="mute">${t.d}</div></div><${Btn} id=${'t-' + t.id} on=${() => runTest(t.id)}>${r ? 'Chạy lại' : 'Chạy'}<//></div>
           ${r && html`<div class="out ${r.st}"><${Mark} s=${r.st} /><div><b>${r.head}</b><div style="margin-top:3px;font-size:14px">${r.body}</div></div></div>`}</div>`;
       })}`;
@@ -345,7 +375,7 @@
     const p = P(), T = grade().T;
     return GROUPS.map((g, i) => html`<h2 style=${i ? 'margin-top:30px' : ''}>${g.n}</h2><p class="mute" style="margin-bottom:10px">${g.q}</p>
       ${TOPICS.filter(t => t.g === g.id).map(t => {
-        const r = T[t.k], extra = p.sol && !p.need.includes(t.k);
+        const r = T[t.k], extra = graded(p) && !p.need.includes(t.k);
         return html`<${Fold} id=${'tp-' + t.k} key=${t.k} q=${html`<${Mark} s=${extra && r.st === 'fail' ? 'na' : r.st} /><span>${t.n}${extra && html` <span class="mute" style="font-weight:400">không bắt buộc</span>`}</span>`}>
           <p>${r.why}</p><h3 style="margin-top:12px">Cách làm</h3><p>${t.how}</p><h3 style="margin-top:12px">Đánh đổi</h3><p>${t.trade}</p><p style="margin-top:10px"><${Link} u=${t.u}>Đọc thêm trên Hello Interview<//></p><//>`;
       })}`);
@@ -407,23 +437,55 @@
     const ref = useRef(), close = () => ref.current.close();
     useLayoutEffect(() => { ref.current.showModal(); }, []);
     return html`<dialog id=${id} aria-label=${title} ref=${ref} onClose=${() => { if (dialog === id) { dialog = null; draw(); } }} onClick=${e => { if (e.target === ref.current) close(); }}>
-      <div class="dh"><h2>${title}</h2><button aria-label="Đóng" onClick=${close}>×</button></div>${children}</dialog>`;
+      <div class="dh"><h2>${title}</h2><button aria-label="Đóng" onClick=${close}>×</button></div>${children}${toastMsg && html`<div id="toast" role="status">${toastMsg}</div>`}</dialog>`;
   }
   const LEVEL = ['', '. Cơ bản', '. Trung bình', '. Khó'];
-  const Problems = () => html`<${Dialog} id="probs" title="Chọn bài toán">${[...GROUPS, { id: 'F', n: 'Tự do', q: 'Không có đề, tự đặt lưu lượng.' }].map(g => html`<div class="gr"><h3>${g.n}</h3><p>${g.q}</p><div class="pl">
-    ${PROBLEMS.filter(p => p.g === g.id).map(p => html`<button data-p=${p.id} aria-current=${p.id === st.pid ? 'true' : undefined} onClick=${() => openProblem(p.id)}>${st.solved[p.id] ? html`<${Mark} s="ok" />` : html`<span class="st" />`}<span><b>${p.n}</b><small>${p.orig}${LEVEL[p.lv]}</small></span></button>`)}</div></div>`)}<div style="height:18px" /><//>`;
+  const Problems = () => html`<${Dialog} id="probs" title="Chọn bài toán">${[{ id: 'M', n: 'Bài của tôi', q: 'Tự ra đề, tự đặt tiêu chí chấm.' }, ...GROUPS, { id: 'F', n: 'Tự do', q: 'Không có đề, tự đặt lưu lượng.' }].map(g => html`<div class="gr"><h3>${g.n}</h3><p>${g.q}</p><div class="pl">
+    ${g.id === 'M' && html`<button id="newProblem" onClick=${() => { act.make(); }}><span class="st"><svg viewBox="0 0 12 12"><path d="M6 2v8M2 6h8" /></svg></span><span><b>Tạo bài mới</b><small>Đặt lưu lượng, ngưỡng và chủ đề</small></span></button>`}
+    ${ALL().filter(p => p.g === g.id).map(p => html`<button data-p=${p.id} aria-current=${p.id === st.pid ? 'true' : undefined} onClick=${() => openProblem(p.id)}>${st.solved[p.id] ? html`<${Mark} s="ok" />` : html`<span class="st" />`}<span><b>${p.n}</b><small>${p.orig}${LEVEL[p.lv]}</small></span></button>`)}</div></div>`)}<div style="height:18px" /><//>`;
   function Json() {
     const ta = useRef();
-    useLayoutEffect(() => { ta.current.value = JSON.stringify(G(), null, 1); }, []);
+    useLayoutEffect(() => { const p = P(), { solG, ...rest } = (st.mine || []).find(x => x.id === p.id) || {}; ta.current.value = JSON.stringify(p.custom ? { problem: solG ? { ...rest, solG } : rest, ...G() } : G(), null, 1); }, []);
     const copy = () => navigator.clipboard.writeText(ta.current.value).then(() => toast('Đã sao chép.'), () => { ta.current.select(); toast('Trình duyệt chặn sao chép. Nhấn Ctrl C.'); });
-    const read = () => { let g; try { g = clean(JSON.parse(ta.current.value)); } catch (e) { /* báo lỗi bên dưới */ } if (!g || !g.nodes.length) return toast('Không đọc được. Cần JSON có mảng "nodes" và "edges".'); dialog = null; replace(g); };
+    const read = () => { let g, q; try { const o = JSON.parse(ta.current.value); g = clean(o); q = o.problem && cleanProblem({ ...o.problem, id: null }); } catch (e) { /* báo lỗi bên dưới */ } if (!g || !g.nodes.length) return toast('Không đọc được. Cần JSON có mảng "nodes" và "edges".'); if (q) { st.mine = [...(st.mine || []), q]; st.d[q.id] = g; openProblem(q.id); return toast('Đã thêm vào Bài của tôi.'); } dialog = null; replace(g); };
     return html`<${Dialog} id="json" title="Xuất / nhập JSON"><div id="js"><p class="mute" style="margin-bottom:10px">Sao chép để lưu hoặc gửi cho người khác. Dán bản khác vào ô rồi bấm Nạp để mở nó.</p><textarea id="jt" ref=${ta} spellcheck="false" aria-label="JSON của thiết kế" /><div class="btns"><${Btn} main on=${copy}>Sao chép<//><${Btn} id="ji" on=${read}>Nạp<//></div></div><//>`;
+  }
+
+  /* ---------- soạn đề ---------- */
+  const blankForm = () => ({ n: '', story: '', req: '', rps: 5000, read: 80, stat: 0, spike: 3, r: 100, w: 200, a: '0.999', extCap: 5000, budget: 0, strong: false, region: false, need: ['lb', 'hscale', 'repl', 'detect'] });
+  const toForm = p => ({ id: p.id, n: p.n, story: p.story, req: p.req.join('\n'), rps: p.ctx.rps, read: Math.round(p.ctx.read * 100), stat: Math.round(p.ctx.stat * 100), spike: p.ctx.spike, r: p.sla.r, w: p.sla.w, a: String(p.sla.a), extCap: p.ctx.extCap, budget: p.budget, strong: p.ctx.strong, region: p.ctx.rpo === 'region', need: [...p.need] });
+  function saveForm() {
+    const f = st.form; if (!f.n.trim()) { toast('Đặt tên cho bài trước đã.'); return document.getElementById('ed-n').focus(); }
+    const old = (st.mine || []).find(p => p.id === f.id);
+    const p = cleanProblem({ id: f.id, n: f.n, story: f.story, req: f.req.split('\n'), ctx: { rps: f.rps, read: f.read === '' ? '' : f.read / 100, stat: f.stat === '' ? '' : f.stat / 100, spike: f.spike, extCap: f.extCap, strong: f.strong, rpo: f.region ? 'region' : '' }, sla: { r: f.r, w: f.w, a: f.a }, need: f.need, budget: f.budget, solG: old && old.solG });
+    const copy = f.copy && JSON.parse(JSON.stringify(G())); st.form = null;
+    if (old) { st.mine = st.mine.map(x => x.id === p.id ? p : x); delete st.solved[p.id]; dialog = null; change(); return toast('Đã lưu đề.'); }
+    st.mine = [...(st.mine || []), p]; if (copy) st.d[p.id] = copy; openProblem(p.id); toast(copy ? 'Đã tạo bài từ bảng của bạn.' : 'Đã tạo bài. Kéo thành phần vào để bắt đầu thiết kế.');
+  }
+  function Editor() {
+    const f = st.form, set = (k, v) => { f[k] = v; save(); };
+    const N = (k, l, a, z, h) => html`<div class="f"><label for=${'ed-' + k}>${l}</label><input id=${'ed-' + k} type="number" inputmode="decimal" min=${a} max=${z} value=${f[k]} onInput=${e => set(k, e.target.value)} />${h && html`<small>${h}</small>`}</div>`;
+    const B = (k, l, h) => html`<div class="f b"><label for=${'ed-' + k}>${l}</label><input id=${'ed-' + k} type="checkbox" checked=${f[k]} onChange=${e => set(k, e.target.checked)} /><small>${h}</small></div>`;
+    const T = (k, l, rows, ph) => html`<div class="f"><label for=${'ed-' + k}>${l}</label><textarea id=${'ed-' + k} rows=${rows} placeholder=${ph} value=${f[k]} onInput=${e => set(k, e.target.value)} /></div>`;
+    return html`<${Dialog} id="edit" title=${f.id ? 'Sửa đề' : 'Tạo bài mới'}><div id="ed">
+      <div class="f"><label for="ed-n">Tên bài</label><input id="ed-n" maxlength="60" placeholder="Ví dụ: Đặt xe công nghệ" value=${f.n} onInput=${e => set('n', e.target.value)} /></div>
+      ${T('story', 'Bối cảnh', 3, 'Hệ thống làm gì, điểm khó nằm ở đâu')}
+      ${T('req', 'Yêu cầu, mỗi dòng một ý', 4, 'Ghép tài xế gần nhất trong 5 giây\nMột tài xế không nhận hai cuốc cùng lúc')}
+      <h3>Lưu lượng</h3><div class="ed4">${N('rps', 'Request mỗi giây', 1, 1e7)}${N('spike', 'Cao điểm gấp mấy lần', 1, 100)}${N('read', 'Tỉ lệ đọc (%)', 0, 100)}${N('stat', 'File tĩnh (%)', 0, 100)}</div>
+      <h3>Ngưỡng phải đạt</h3><div class="ed4">${N('r', 'Trễ đọc tối đa (ms)', 1, 60000)}${N('w', 'Trễ ghi tối đa (ms)', 1, 60000)}
+        <div class="f"><label for="ed-a">Khả dụng</label><select id="ed-a" value=${f.a} onChange=${e => set('a', e.target.value)}><option value="0.99">99%</option><option value="0.999">99,9%</option><option value="0.9995">99,95%</option></select></div>
+        ${N('budget', 'Chi phí tối đa', 0, 1e6, '0 là không giới hạn')}</div>
+      ${N('extCap', 'Dịch vụ ngoài chịu được (request/giây)', 1, 1e7, 'Chỉ có tác dụng khi thiết kế có "Dịch vụ ngoài".')}
+      ${B('strong', 'Cần nhất quán mạnh', 'Đọc phải thấy ngay dữ liệu vừa ghi. Dùng cho tiền, vé, tồn kho.')}
+      ${B('region', 'Phải sống sót khi mất cả region', 'Tiêu chí Disaster recovery sẽ đòi bản sao ở region khác.')}
+      <h3>Chủ đề bắt buộc</h3><div class="ed3">${GROUPS.map(g => html`<fieldset><legend>${g.n}</legend>${TOPICS.filter(t => t.g === g.id).map(t => html`<label class="pickt"><input type="checkbox" id=${'ed-t-' + t.k} checked=${f.need.includes(t.k)} onChange=${e => set('need', e.target.checked ? [...f.need, t.k] : f.need.filter(k => k !== t.k))} /><span>${t.n}</span></label>`)}</fieldset>`)}</div>
+      <div class="btns"><${Btn} main id="ed-save" on=${saveForm}>${f.id ? 'Lưu đề' : 'Tạo bài'}<//></div></div><//>`;
   }
 
   const App = () => html`<${Top} />${menu && html`<${Menu} />`}<main id="main"><${Palette} /><${Canvas} /><${Side} /></main><${Gauge} />
     ${pal && pal.on && html`<div class="ghost" style=${{ left: pal.x + 'px', top: pal.y + 'px' }}><${Glyph} t=${pal.t} />${E.TYPES[pal.t].n}</div>`}
-    ${dialog === 'probs' && html`<${Problems} />`}${dialog === 'json' && html`<${Json} />`}
-    ${toastMsg && html`<div id="toast" role="status">${toastMsg}</div>`}`;
+    ${dialog === 'probs' && html`<${Problems} />`}${dialog === 'json' && html`<${Json} />`}${dialog === 'edit' && html`<${Editor} />`}
+    ${toastMsg && !dialog && html`<div id="toast" role="status">${toastMsg}</div>`}`;
 
   function png() {
     const N = G().nodes; if (!N.length) return toast('Bảng đang trống.');

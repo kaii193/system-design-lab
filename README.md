@@ -28,7 +28,11 @@ Mở `index.html` bằng trình duyệt. Không cần cài đặt hay build. Ch�
 node test/check.js
 ```
 
-## Thêm bài toán
+## Tạo bài riêng trong app
+
+Mở danh sách bài toán, chọn "Tạo bài mới". Bài lưu trong trình duyệt, gửi cho người khác bằng "Xuất / nhập JSON".
+
+## Thêm bài toán có sẵn vào code
 
 Thêm một mục vào mảng `PROBLEMS` trong `problems.js`:
 

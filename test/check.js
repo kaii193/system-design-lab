@@ -24,6 +24,10 @@ for (const p of PROBLEMS.filter(p => p.sol)) {
   must(`${p.id}: tắt bất kỳ thành phần nào cũng mất điểm ${pass}`, !pass.length);
 }
 const P = id => PROBLEMS.find(p => p.id === id), fails = (id, x) => { const r = Engine.grade(without(P(id), x), P(id)); return r.pass < r.total; };
+{
+  const g = without(P('bitly'), { node: 'k' }); g.nodes.find(n => n.id === 'd').cfg.cc = 'none';
+  const r = Engine.grade(g, P('bitly')); must('bitly: không có gì chống trùng mã', r.pass < r.total);
+}
 must('chat: thiếu Pub/Sub', fails('chat', { node: 'p' }));
 must('adclick: báo cáo chỉ có cache', fails('adclick', { edge: 'a>d' }));
 must('checkout: thiếu cổng thanh toán', fails('checkout', { node: 'p' }));

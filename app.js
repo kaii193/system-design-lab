@@ -1,6 +1,6 @@
 /* Giao diện: Preact + htm. State nằm trong các biến dưới đây; sửa state rồi gọi draw() hoặc change(). */
 {
-  const { html, render, useEffect, useRef } = htmPreact;
+  const { html, render, useLayoutEffect, useRef } = htmPreact;
   const E = Engine, KEY = 'xuong-he-thong-1', W = 160, H = 74, { fmt, pct } = E;
   const esc = v => String(v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -186,7 +186,7 @@
   }
   function Menu() {
     const ref = useRef();
-    useEffect(() => { const el = ref.current, r = document.getElementById('more').getBoundingClientRect(); el.style.top = r.bottom + 6 + 'px'; el.style.left = clamp(r.right - el.offsetWidth, 8, innerWidth - el.offsetWidth - 8) + 'px'; el.querySelector('button').focus(); }, []);
+    useLayoutEffect(() => { const el = ref.current, r = document.getElementById('more').getBoundingClientRect(); el.style.top = r.bottom + 6 + 'px'; el.style.left = clamp(r.right - el.offsetWidth, 8, innerWidth - el.offsetWidth - 8) + 'px'; el.querySelector('button').focus(); }, []);
     const items = [P().sol && ['sol', 'Lời giải mẫu'], ['tidy', 'Tự sắp xếp'], ['reset', 'Làm lại từ đầu'], ['json', 'Xuất / nhập JSON'], dl && ['png', 'Tải ảnh PNG']].filter(Boolean);
     return html`<div id="menu" ref=${ref}>${items.map(([k, n]) => html`<button data-m=${k} onClick=${() => { menu = false; act[k](); draw(); }}>${n}</button>`)}</div>`;
   }
@@ -230,7 +230,7 @@
   }
   function Canvas() {
     const ref = useRef(), g = G(), by = Object.fromEntries(g.nodes.map(n => [n.id, n])), d = drag;
-    useEffect(() => {
+    useLayoutEffect(() => {
       const el = ref.current, ro = new ResizeObserver(() => { if (!touched) fit(); }); ro.observe(el);
       el.addEventListener('wheel', wheel, { passive: false }); return () => { ro.disconnect(); el.removeEventListener('wheel', wheel); };
     }, []);
@@ -380,7 +380,7 @@
   const posOf = m => (Math.log10(m) + 1) / 3;
   function Gauge() {
     const ref = useRef(), p = P(), s = cur(), a = avail(), c = E.cost(G()), base = gh - 32, x = m => 2.5 + posOf(m) * (gw - 5), sp = p.ctx.spike;
-    useEffect(() => { const ro = new ResizeObserver(() => { gw = ref.current.clientWidth || 600; gh = ref.current.clientHeight || 74; draw(); }); ro.observe(ref.current); return () => ro.disconnect(); }, []);
+    useLayoutEffect(() => { const ro = new ResizeObserver(() => { gw = ref.current.clientWidth || 600; gh = ref.current.clientHeight || 74; draw(); }); ro.observe(ref.current); return () => ro.disconnect(); }, []);
     const read = [[fmt(p.ctx.rps * st.mul), 'request/giây'], [pct(s.ok.all, s.ok.all > .99 ? 1 : 0), 'thành công', s.ok.all < .99],
       [p.ctx.read > 0 ? Math.round(s.lat.r) + ' ms' : '–', 'trễ đọc', p.ctx.read > 0 && s.lat.r > p.sla.r], [p.ctx.read < 1 ? Math.round(s.lat.w) + ' ms' : '–', 'trễ ghi', s.lat.w > p.sla.w],
       [pct(a, 2), 'khả dụng', a < p.sla.a, 1], [c + (p.budget ? '/' + p.budget : ''), 'chi phí', p.budget && c > p.budget, 1]];
@@ -405,7 +405,7 @@
   /* ---------- hộp thoại ---------- */
   function Dialog({ id, title, children }) {
     const ref = useRef(), close = () => ref.current.close();
-    useEffect(() => { ref.current.showModal(); }, []);
+    useLayoutEffect(() => { ref.current.showModal(); }, []);
     return html`<dialog id=${id} aria-label=${title} ref=${ref} onClose=${() => { if (dialog === id) { dialog = null; draw(); } }} onClick=${e => { if (e.target === ref.current) close(); }}>
       <div class="dh"><h2>${title}</h2><button aria-label="Đóng" onClick=${close}>×</button></div>${children}</dialog>`;
   }
@@ -414,7 +414,7 @@
     ${PROBLEMS.filter(p => p.g === g.id).map(p => html`<button data-p=${p.id} aria-current=${p.id === st.pid ? 'true' : undefined} onClick=${() => openProblem(p.id)}>${st.solved[p.id] ? html`<${Mark} s="ok" />` : html`<span class="st" />`}<span><b>${p.n}</b><small>${p.orig}${LEVEL[p.lv]}</small></span></button>`)}</div></div>`)}<div style="height:18px" /><//>`;
   function Json() {
     const ta = useRef();
-    useEffect(() => { ta.current.value = JSON.stringify(G(), null, 1); }, []);
+    useLayoutEffect(() => { ta.current.value = JSON.stringify(G(), null, 1); }, []);
     const copy = () => navigator.clipboard.writeText(ta.current.value).then(() => toast('Đã sao chép.'), () => { ta.current.select(); toast('Trình duyệt chặn sao chép. Nhấn Ctrl C.'); });
     const read = () => { let g; try { g = clean(JSON.parse(ta.current.value)); } catch (e) { /* báo lỗi bên dưới */ } if (!g || !g.nodes.length) return toast('Không đọc được. Cần JSON có mảng "nodes" và "edges".'); dialog = null; replace(g); };
     return html`<${Dialog} id="json" title="Xuất / nhập JSON"><div id="js"><p class="mute" style="margin-bottom:10px">Sao chép để lưu hoặc gửi cho người khác. Dán bản khác vào ô rồi bấm Nạp để mở nó.</p><textarea id="jt" ref=${ta} spellcheck="false" aria-label="JSON của thiết kế" /><div class="btns"><${Btn} main on=${copy}>Sao chép<//><${Btn} id="ji" on=${read}>Nạp<//></div></div><//>`;

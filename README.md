@@ -9,7 +9,7 @@ App luyện system design: kéo thả thành phần, nối dây, tăng tải đ�
 
 ## Chạy
 
-Mở `index.html` bằng trình duyệt. Không cần cài đặt hay build. Cần có mạng để tải Preact và font chữ.
+Mở `index.html` bằng trình duyệt. Không cần cài đặt hay build. Chạy được cả khi không có mạng, lúc đó app dùng font của hệ thống.
 
 ## Cấu trúc
 
@@ -19,7 +19,8 @@ Mở `index.html` bằng trình duyệt. Không cần cài đặt hay build. C�
 | `app.js` | Giao diện, viết bằng Preact + htm |
 | `engine.js` | Khai báo thành phần, mô phỏng, đánh giá chủ đề, chấm điểm. Không phụ thuộc giao diện |
 | `problems.js` | Nội dung 13 bài toán và 20 chủ đề |
-| `test/check.js` | Kiểm tra mọi lời giải mẫu đều đạt đủ tiêu chí |
+| `vendor/htm-preact.js` | Bản gốc `htm@3.1.1/preact/standalone.umd.js` (htm: Apache-2.0, Preact: MIT) |
+| `test/check.js` | Kiểm tra lời giải mẫu đạt đủ tiêu chí, và thiết kế hỏng phải mất điểm |
 
 ## Kiểm tra
 

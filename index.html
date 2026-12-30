@@ -157,8 +157,8 @@ dialog::backdrop{background:rgb(0 0 0/.45)}
 <body>
 <div id="app"><p class="load">Đang mở bảng vẽ…</p></div>
 
-<!-- Preact + htm: component và JSX-trong-chuỗi, không cần build -->
-<script src="https://cdn.jsdelivr.net/npm/htm@3.1.1/preact/standalone.umd.js"></script>
+<!-- Preact + htm (htm@3.1.1/preact/standalone.umd.js), để sẵn trong repo nên không phụ thuộc CDN -->
+<script src="vendor/htm-preact.js"></script>
 <script src="engine.js"></script>
 <script src="problems.js"></script>
 <script src="app.js"></script>

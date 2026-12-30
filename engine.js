@@ -186,7 +186,7 @@ const Engine = (() => {
         const noHealth = inn[id].some(e => (by[e.a].type === 'lb' || by[e.a].type === 'gateway') && !by[e.a].cfg.health);
         if (noHealth) ok *= (c.n - 1) / c.n;
       }
-      const backlog = (n.type === 'worker' || n.type === 'stream') && u > 1 ? L - cap : 0;
+      const backlog = n.type === 'worker' || n.type === 'stream' ? (isDead ? L : u > 1 ? L - cap : 0) : 0;
       res[id] = { s: f.s, r: f.r, w: f.w, load: L, cap, hi, u: isDead ? 0 : u, ok, inst, dead: isDead, backlog, cut: f.cut || 0 };
       route(n, f, opt.nodrop ? (isDead ? 0 : 1) : ok);
     }
@@ -276,11 +276,17 @@ const Engine = (() => {
         const h = n.type === 'cdn' && c === 's' ? n.cfg.ttl / 100 : 0;
         p *= sum > 0 ? h + (1 - h) * acc / sum : R[c] > 0 ? (h ? 1 : 0) : 1; // CDN không nối origin: coi như file đã nằm sẵn ở biên
       } else if (p > 0 && PROC.has(n.type)) {
-        const m = missOf(id, c), hasDb = fwd[id].some(e => DB.has(by[e.b].type));
+        const m = missOf(id, c), hasDb = fwd[id].some(e => DB.has(by[e.b].type)), reads = fwd[id].filter(e => e.t !== 'none' && e.t !== 'write');
+        const backed = e => fwd[e.b].some(x => DB.has(by[x.b].type));
+        const src = reads.some(e => DB.has(by[e.b].type) || by[e.b].type === 'search' || (by[e.b].type === 'redis' && (by[e.b].cfg.role === 'store' || backed(e))));
+        // chỉ có cache mà không có nguồn dữ liệu phía sau: lượt miss không có gì để trả
+        const lone = c === 'r' && !src && reads.find(e => by[e.b].type === 'redis' && by[e.b].cfg.role === 'cache');
+        if (lone) p *= dead(lone.b) ? 0 : HIT[by[lone.b].cfg.ttl];
         for (const e of fwd[id]) {
           const t = by[e.b], x = e.t || 'auto';
           if (x === 'none' || (c === 'r' && x === 'write') || (c === 'w' && x === 'read')) continue;
-          if (t.type === 'redis') { if (t.cfg.role !== 'cache' && (c === 'w' ? t.cfg.role === 'counter' : t.cfg.role === 'store')) p *= hasDb && c === 'r' && dead(t.id) ? 1 : S(t.id, c); }
+          if (t.type === 'redis' && !hasDb && backed(e)) p *= S(t.id, c);
+          else if (t.type === 'redis') { if (t.cfg.role !== 'cache' && (c === 'w' ? t.cfg.role === 'counter' : t.cfg.role === 'store')) p *= hasDb && c === 'r' && dead(t.id) ? 1 : S(t.id, c); }
           else if (DB.has(t.type)) { if (c !== 's' || share(e, 's') > 0) p *= 1 - m + m * S(t.id, c); }
           else if (Q.has(t.type)) { if (c === 'w' && !(n.cfg.outbox && hasDb)) p *= res[t.id] ? res[t.id].ok : 0; }
           else if (t.type === 'external') { if (c === 'w' || x === 'all' || x === 'read') { const v = S(t.id, c); p *= n.cfg.breaker ? Math.max(v, .995) : v; } }
@@ -289,6 +295,10 @@ const Engine = (() => {
           else if (t.type === 'blob' || t.type === 'dlq' || t.type === 'worker' || t.type === 'stream' || t.type === 'scheduler') continue;
           else { const v = S(t.id, c); p *= n.cfg.breaker ? Math.max(v, .9) : v; }
         }
+      }
+      if (p > 0 && n.type === 'redis') {
+        const miss = c === 'w' ? 1 : n.cfg.role === 'cache' ? 1 - HIT[n.cfg.ttl] : n.cfg.role === 'store' ? 0 : 1;
+        for (const e of fwd[id]) if (DB.has(by[e.b].type)) p *= 1 - miss + miss * S(e.b, c);
       }
       return memoS[key] = p;
     }
@@ -313,6 +323,10 @@ const Engine = (() => {
           else if (v <= 0 || ['dlq', 'worker', 'stream', 'scheduler'].includes(t.type) || (t.type === 'blob' && c === 'w')) continue;
           else own += (DB.has(t.type) ? m : 1) * Lt(t.id, c);
         }
+      }
+      if (n.type === 'redis') {
+        const miss = c === 'w' ? 1 : n.cfg.role === 'cache' ? 1 - HIT[n.cfg.ttl] : n.cfg.role === 'store' ? 0 : 1;
+        for (const e of fwd[id]) if (DB.has(by[e.b].type)) own += miss * Lt(e.b, c);
       }
       return memoL[key] = own;
     }
@@ -401,7 +415,7 @@ const Engine = (() => {
     {
       const counter = pick('redis').some(n => n.cfg.role === 'counter');
       const bad = stores.filter(s => {
-        const W = inn[s.id].filter(e => wEdge(e) && PROC.has(by[e.a].type)).map(e => by[e.a]);
+        const W = inn[s.id].filter(e => wEdge(e) && (PROC.has(by[e.a].type) || by[e.a].type === 'redis')).map(e => by[e.a]);
         if (!W.length || s.cfg.cc !== 'none' || s.cfg.iso === 'ser') return false;
         return !W.every(w => targets(w).some(t => t.type === 'lock') || w.type === 'stream' ||
           (w.type === 'worker' && inn[w.id].length && inn[w.id].every(e => (by[e.a].type === 'kafka' && by[e.a].cfg.key === 'entity') || (by[e.a].type === 'queue' && by[e.a].cfg.mode === 'fifo'))));
@@ -455,7 +469,7 @@ const Engine = (() => {
     /* B. Mở rộng và hiệu năng */
     {
       const L = pick('service', 'ws', 'worker'), one = L.filter(n => n.cfg.n < 2 && !n.cfg.auto), st = L.filter(n => n.type === 'service' && !n.cfg.stateless);
-      const iso = pick('ws').filter(n => n.cfg.n > 1 && !out[n.id].some(e => ['pubsub', 'redis', 'kafka'].includes(by[e.b].type)));
+      const iso = pick('ws').filter(n => n.cfg.n > 1 && !out[n.id].some(e => ['pubsub', 'redis'].includes(by[e.b].type)) && !inn[n.id].some(e => ['pubsub', 'redis', 'kafka', 'queue'].includes(by[e.a].type)));
       const few = pick('worker').filter(n => inn[n.id].some(e => by[e.a].type === 'kafka' && by[e.a].cfg.part < n.cfg.n));
       if (!L.length) set('hscale', 'na', 'Chưa có service nào.');
       else if (st.length) set('hscale', 'fail', `${names(st)} giữ session trong RAM. Request sau rơi vào instance khác là mất đăng nhập.`, st);
@@ -507,7 +521,7 @@ const Engine = (() => {
       else set('shard', 'ok', stores.some(s => s.cfg.sh > 1 || s.type === 'nosql') || pick('kafka').length ? 'Tải ghi được chia đều theo key.' : 'Một primary vẫn thừa sức ghi, chưa cần sharding.');
     }
     {
-      const lag = consumers.filter(n => S1.node[n.id].u > 1), burst = nodes.filter(n => !['worker', 'stream', 'external', 'client'].includes(n.type) && Sp.node[n.id].u > 1);
+      const lag = consumers.filter(n => S1.node[n.id].backlog > 0), burst = nodes.filter(n => !['worker', 'stream', 'external', 'client'].includes(n.type) && Sp.node[n.id].u > 1);
       const gate = pick('limiter').length || pick('gateway').some(n => n.cfg.rate);
       if (lag.length) set('bp', 'fail', `${names(lag)} xử lý chậm hơn tốc độ vào, hàng đợi dài mãi (+${fmt(S1.backlog)} msg/giây) và không bao giờ cạn.`, lag);
       else if (burst.length) set('bp', 'fail', `Khi tải tăng ${ctx.spike}×, ${names(burst)} quá tải.`, burst);
@@ -562,6 +576,7 @@ const Engine = (() => {
     {
       const m = of('monitor');
       if (!m.length) set('obs', 'fail', 'Không có metrics, log hay trace. Bạn biết hệ thống sập khi khách hàng gọi điện.');
+      else if (!m.some(x => inn[x.id].length)) set('obs', 'fail', 'Observability chưa nối với service nào nên không nhận được số liệu.', m);
       else if (!m.some(x => x.cfg.alert)) set('obs', 'warn', 'Có số liệu nhưng không có cảnh báo, phải có người ngồi nhìn.', m);
       else set('obs', 'ok', 'Có số liệu và cảnh báo theo SLO.');
     }
@@ -628,7 +643,12 @@ const Engine = (() => {
     const add = (label, ok, got, topic, bad) => out.push({ label, ok, got, topic, bad: bad || [] });
     const stores = g.nodes.filter(n => ['sql', 'nosql', 'blob', 'search'].includes(n.type)), wr = stores.some(n => s.node[n.id] && s.node[n.id].w > 0);
     const rd = ctx.read === 0 || g.nodes.some(n => (stores.includes(n) || n.type === 'redis') && s.node[n.id] && s.node[n.id].r > 0);
-    add('Request đi trọn luồng tới nơi lưu trữ', wr && rd, !wr ? 'Chưa có lệnh ghi nào tới database' : !rd ? 'Lượt đọc chưa tới nơi có dữ liệu' : 'Đọc và ghi đều tới nơi');
+    const by = s.ix.by, to = (n, L) => s.ix.fwd[n.id].some(e => e.t !== 'none' && L.includes(by[e.b].type)), pass = ['service', 'ws', 'lb', 'gateway', 'external'];
+    const lost = g.nodes.filter(n => ['service', 'ws'].includes(n.type) && s.node[n.id] && ((s.node[n.id].r > 0 && !to(n, ['sql', 'nosql', 'search', 'blob', ...pass]) && !s.ix.fwd[n.id].some(e => by[e.b].type === 'redis' && (by[e.b].cfg.role !== 'cache' || s.ix.fwd[e.b].length))) ||
+      (s.node[n.id].w > 0 && !to(n, ['redis', 'sql', 'nosql', 'blob', 'queue', 'kafka', ...pass]))));
+    add('Request đi trọn luồng tới nơi lưu trữ', wr && rd && !lost.length, !wr ? 'Chưa có lệnh ghi nào tới database' : !rd ? 'Lượt đọc chưa tới nơi có dữ liệu' : lost.length ? `${lost.map(n => n.name).join(', ')} nhận request nhưng không nối tới nơi nào có dữ liệu` : 'Đọc và ghi đều tới nơi', null, lost.map(n => n.id));
+    const off = g.nodes.filter(n => n.off);
+    if (off.length) add('Mọi thành phần đang bật', false, `Đang tắt: ${off.map(n => n.name).join(', ')}`, null, off.map(n => n.id));
     const err = 1 - pk.ok.all;
     add(`Lỗi dưới 1% khi tải tăng ${ctx.spike}×`, wr && err < .01, pct(err));
     if (ctx.read > 0) add(`Độ trễ đọc dưới ${P.sla.r} ms`, rd && s.lat.r <= P.sla.r, Math.round(s.lat.r) + ' ms');

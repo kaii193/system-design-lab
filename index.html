@@ -8,7 +8,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
 /* Cam chỉ dùng cho chỗ đang quá tải hoặc cần chú ý, và kim thước tải. */
-:root{color-scheme:light dark;--bg:light-dark(#e9eaec,#141517);--dot:light-dark(#c9ccd1,#2b2e33);--panel:light-dark(#fbfbfc,#1c1e21);--card:light-dark(#fff,#24272b);--ink:light-dark(#0c0d0e,#f1f2f3);--mute:light-dark(#565b63,#a2a8b1);--line:light-dark(#cfd2d7,#363a40);--hot:#ff4f00;--hot-ink:light-dark(#b93700,#ff8a55);--hot-bg:light-dark(#ffe9df,#43210f);
+:root{color-scheme:light dark;--bg:light-dark(#e9eaec,#141517);--dot:light-dark(#dcdee1,#1c1e20);--panel:light-dark(#fbfbfc,#1c1e21);--card:light-dark(#fff,#24272b);--ink:light-dark(#0c0d0e,#f1f2f3);--mute:light-dark(#565b63,#a2a8b1);--line:light-dark(#cfd2d7,#363a40);--hot:#ff4f00;--hot-ink:light-dark(#b93700,#ff8a55);--hot-bg:light-dark(#ffe9df,#43210f);
 --edge:light-dark(#1f5fae,#7db4f5);--compute:light-dark(#0c0d0e,#f1f2f3);--data:light-dark(#0a7568,#4fd0be);--async:light-dark(#7442b5,#c39bf5);--ops:light-dark(#77601a,#dcc26a);--cache:light-dark(#a3306f,#f08cc0);--gauge:light-dark(#0c0d0e,#000)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
@@ -52,6 +52,7 @@ a{color:inherit;text-underline-offset:3px}
 #world{position:absolute;left:0;top:0;transform-origin:0 0}
 #wires{position:absolute;left:0;top:0;width:1px;height:1px;overflow:visible}
 .w{fill:none;stroke:var(--mute);opacity:.6}.w.async{stroke-dasharray:6 5}.w.idle{opacity:.3}
+.w.lit{stroke:var(--ink);opacity:1}
 .w.sel{stroke:var(--ink);opacity:1}
 .dash{fill:none;stroke:var(--ink);stroke-linecap:round;stroke-dasharray:.1 17;animation:run 1s linear infinite}
 .dash.bad{stroke:var(--hot)}
@@ -59,6 +60,7 @@ a{color:inherit;text-underline-offset:3px}
 .hit{fill:none;stroke:transparent;stroke-width:18;cursor:pointer;pointer-events:stroke}
 .wl{font-size:13px;fill:var(--ink);text-anchor:middle;paint-order:stroke;stroke:var(--bg);stroke-width:7px;stroke-linejoin:round;pointer-events:none}
 .nd{position:absolute;width:160px;min-height:66px;background:var(--card);border:1px solid var(--line);border-radius:9px;padding:9px 9px 22px;display:flex;gap:8px;align-items:center;cursor:move;user-select:none;-webkit-user-select:none;touch-action:none}
+.nd.mini{min-height:56px;padding:9px 12px 9px 9px;gap:10px}
 .nd b{display:block;font-weight:500;font-size:14px;line-height:1.2}
 .nd small{display:block;font-size:13px;line-height:1.25;color:var(--mute);margin-top:2px}
 .nd .use{position:absolute;left:10px;right:10px;bottom:5px;height:13px;display:flex;align-items:center;gap:8px}
@@ -76,9 +78,10 @@ a{color:inherit;text-underline-offset:3px}
 .nd.dead{background:repeating-linear-gradient(135deg,var(--card) 0 7px,var(--line) 7px 9px);opacity:.75}
 .nd.drop{box-shadow:0 0 0 3px var(--hot)}
 .port{position:absolute;right:-13px;top:50%;width:26px;height:26px;margin-top:-13px;display:grid;place-items:center;cursor:crosshair;touch-action:none}
-.port::before{content:"";width:11px;height:11px;border-radius:50%;background:var(--card);border:2px solid var(--mute)}
-.nd:hover .port::before,.nd.sel .port::before{background:var(--ink);border-color:var(--ink);width:14px;height:14px}
+.port::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--mute)}
+.nd:hover .port::before,.nd.sel .port::before{background:var(--ink);width:14px;height:14px}
 #zoom{position:absolute;right:12px;bottom:12px;display:flex;background:var(--card);border:1px solid var(--line);border-radius:8px}
+#zoom button[aria-pressed=true]{background:var(--line)}
 #zoom button{height:36px;min-width:36px;padding:0 8px;font-size:14px}
 .wl.nb{fill:var(--mute)}
 .num circle{fill:var(--card);stroke:var(--mute);stroke-width:1.5}.num text{font-size:13px;font-weight:600;fill:var(--ink)}

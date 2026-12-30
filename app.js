@@ -35,6 +35,7 @@
   let st = { pid: 'bitly', d: {}, mul: 1, tab: 'brief', solved: {}, ran: {}, ctx: null }; // phần được lưu lại
   let sel = new Set(), edgeSel = null, marks = new Set(), view = { x: 40, y: 40, k: 1 }, touched = false;
   let tour = null; // đang xem từng bước: {title, steps, i, g}; g là lời giải mẫu tạm thay cho bài của bạn
+  let hov = null; // ô hoặc dây đang rê chuột: chỉ chỗ đó hiện chi tiết
   let drag = null, pal = null, menu = false, dialog = null, toastMsg = '', dl = null, gw = 600, gh = 74;
   let rev = 0, dirty = true, memo = {};
   const hist = {}, fut = {}, heights = {}, root = document.getElementById('app');
@@ -168,7 +169,7 @@
     sol() { seen(true); st.mul = 1; replace(solOf(P())); toast('Đây là một lời giải trong nhiều cách. Hoàn tác để về bài của bạn.'); },
     tidy() {
       const ix = E.index(G()), lv = {}; ix.order.forEach(id => { lv[id] = lv[id] || 0; ix.fwd[id].forEach(e => lv[e.b] = Math.max(lv[e.b] || 0, lv[id] + 1)); });
-      edit(g => { const col = {}, mx = Math.max(0, ...Object.values(lv)); g.nodes.forEach(n => { const c = lv[n.id] ?? (n.type === 'monitor' ? 1 : mx); (col[c] = col[c] || []).push(n); }); const tall = Math.max(...Object.values(col).map(c => c.length)); for (const c in col) col[c].sort((a, b) => a.y - b.y).forEach((n, i) => { n.x = 40 + c * 206; n.y = 40 + (i + (tall - col[c].length) / 2) * 120; }); }); touched = false; fit();
+      edit(g => { const col = {}, mx = Math.max(0, ...Object.values(lv)); g.nodes.forEach(n => { const c = lv[n.id] ?? (n.type === 'monitor' ? 1 : mx); (col[c] = col[c] || []).push(n); }); const tall = Math.max(...Object.values(col).map(c => c.length)), gap = mx > 4 ? 214 : 252; for (const c in col) col[c].sort((a, b) => a.y - b.y).forEach((n, i) => { n.x = 40 + c * gap; n.y = 40 + (i + (tall - col[c].length) / 2) * 120; }); }); touched = false; fit();
     },
     json() { dialog = 'json'; draw(); },
     make() { if (!st.form || st.form.id) st.form = blankForm(); dialog = 'edit'; draw(); },
@@ -233,7 +234,7 @@
   const hOf = id => heights[id] || H;
   function anchor(a, b) {
     const ah = hOf(a.id), bh = hOf(b.id), dx = b.x - a.x, dy = (b.y + bh / 2) - (a.y + ah / 2);
-    if (Math.abs(dx) > W * .75) { const s = dx > 0; return [s ? a.x + W : a.x, a.y + ah / 2, s ? b.x : b.x + W, b.y + bh / 2, s ? 1 : -1, 0]; }
+    if (Math.abs(dx) - W > 20) { const s = dx > 0; return [s ? a.x + W : a.x, a.y + ah / 2, s ? b.x : b.x + W, b.y + bh / 2, s ? 1 : -1, 0]; }
     const s = dy > 0; return [a.x + W / 2, s ? a.y + ah : a.y, b.x + W / 2, s ? b.y : b.y + bh, 0, s ? 1 : -1];
   }
   function curve([x1, y1, x2, y2, h, v]) {
@@ -274,13 +275,15 @@
     return { c: curve(an), pair };
   }
   /* xếp chữ cho mọi dây: tìm chỗ không đè lên ô và chữ khác, hết chỗ thì chỉ ghi số, vẫn không được thì ẩn */
+  const focus = () => hov || (sel.size === 1 ? [...sel][0] : edgeSel);
+  const lit = e => st.detail || [e.id, e.a, e.b].includes(focus());
   function layLabels(by) {
     const s = cur(), out = {}, taken = G().nodes.map(n => [n.x - 3, n.y - 3, n.x + W + 3, n.y + hOf(n.id) + 3]), free = q => !taken.some(t => q[0] < t[2] && q[2] > t[0] && q[1] < t[3] && q[3] > t[1]);
     const L = G().edges.filter(e => by[e.a] && by[e.b]).map(e => { const f = s.edge[e.id], a = by[e.a], b = by[e.b]; return { e, a, b, f, v: f ? f.s + f.r + f.w : 0, ...wirePath(e, a, b) }; }).sort((p, q) => q.v - p.v);
     for (const o of L) {
-      const { e, a, b, f, v, c } = o, side = Math.abs(b.x - a.x) <= W * .75, wide = view.k >= .72, res = out[e.id] = { c, v, words: [], side, lx: 0, ly: 0 };
-      const num = v && b.type !== 'dlq' ? fmt(v) + (wide ? '/s' : '') : '', tag = wide ? '' : { read: 'đọc ', write: 'ghi ' }[e.t] || '', full = wide ? [...wrap(say(a, b, e, f)[0], 13), num].filter(Boolean) : [];
-      if (tour || (o.pair && !v)) continue;
+      const { e, a, b, f, v, c } = o, side = Math.abs(b.x - a.x) - W <= 20, wide = view.k >= .72 || !st.detail, res = out[e.id] = { c, v, words: [], side, lx: 0, ly: 0 };
+      const num = v && b.type !== 'dlq' ? fmt(v) + (wide ? '/s' : '') : '', tag = wide ? '' : { read: 'đọc ', write: 'ghi ' }[e.t] || '', full = wide ? [...wrap(say(a, b, e, f)[0], 13), st.detail ? num : ''].filter(Boolean) : [];
+      if (tour || (o.pair && !v) || !lit(e)) continue;
       const tries = [full, num ? [tag + num] : e.t === 'none' ? ['tắt'] : []].filter(w => w.length);
       find: for (const w of tries) for (const t of [.5, .4, .6, .3, .7]) for (const up of side ? [0] : Math.abs(b.y - a.y) < 30 ? [w.length * 8 + 4, -w.length * 8 - 8] : [0, w.length * 8 + 4, -w.length * 8 - 4]) {
         const [x, y] = c.at(t), wd = Math.max(...w.map(q => q.length)) * 7.6, ht = w.length * 16, lx = side ? x + 9 : x, cy = y - up, q = [side ? lx : lx - wd / 2, cy - ht / 2, side ? lx + wd : lx + wd / 2, cy + ht / 2];
@@ -292,18 +295,18 @@
   function Wire({ e, a, b, tr, lab }) {
     const { c, v, words, lx, ly, side } = lab, lg = Math.log10(v + 1), on = e.id === edgeSel, nb = cur().node[b.id];
     const as = ['queue', 'kafka', 'pubsub', 'dlq', 'monitor'].includes(b.type) || ['queue', 'kafka', 'pubsub'].includes(a.type), bad = nb && nb.u > 1.001;
-    return html`<g class=${tr ? tr.on ? 't-on' : tr.n ? 't-past' : 't-dim' : ''}><path class=${`w${as ? ' async' : ''}${v ? '' : ' idle'}${on ? ' sel' : ''}`} d=${c.d} stroke-width=${on || (tr && tr.on) ? 2.6 : 1.4} marker-end="url(#ar)" />
-      ${(tr ? tr.on : v > 0) && html`<path class=${bad ? 'dash bad' : 'dash'} d=${c.d} stroke-width=${(2.4 + lg * .55).toFixed(1)} style=${{ animationDuration: Math.max(.25, 1.9 - lg * .3).toFixed(2) + 's' }} />`}
+    return html`<g class=${tr ? tr.on ? 't-on' : tr.n ? 't-past' : 't-dim' : ''}><path class=${`w${as ? ' async' : ''}${v ? '' : ' idle'}${!tr && !st.detail && lit(e) ? ' lit' : ''}${on ? ' sel' : ''}`} d=${c.d} stroke-width=${on || (tr && tr.on) ? 2.6 : 1.4} marker-end="url(#ar)" />
+      ${(tr ? tr.on : v > 0 && (bad || lit(e))) && html`<path class=${bad ? 'dash bad' : 'dash'} d=${c.d} stroke-width=${(2.4 + lg * .55).toFixed(1)} style=${{ animationDuration: Math.max(.25, 1.9 - lg * .3).toFixed(2) + 's' }} />`}
       <path class="hit" data-e=${e.id} d=${c.d} />
       ${tr ? tr.n > 0 && html`<g class="num"><circle cx=${c.x} cy=${c.y} r="12" /><text x=${c.x} y=${c.y + 4.5} text-anchor="middle">${tr.n}</text></g>` : words.map((t, i) => html`<text class=${i === words.length - 1 && v ? 'wl nb' : 'wl'} x=${lx} y=${ly + (i - (words.length - 1) / 2) * 16} style=${side ? 'text-anchor:start' : ''}>${t}</text>`)}</g>`;
   }
   function Node({ n, tr }) {
     const r = cur().node[n.id], bg = ['worker', 'stream'].includes(n.type), u = r ? r.u : 0, hot = u > 1.001 && !n.off, over = hot && !bg, lag = hot && bg;
     const sub = n.off ? 'Đang tắt' : over ? u >= 2 ? `Quá tải ${fmt(u)} lần` : `Quá tải, cần ${pct(u, 0)}` : lag ? `Tồn +${fmt(r.backlog)}/s` : n.type === 'client' ? fmt(r ? r.load : 0) + ' req/s' : SUB[n.type] ? SUB[n.type](n.cfg) : '';
-    const bar = r && r.load > 0 && r.cap !== Infinity && n.type !== 'client', drop = drag && drag.k === 'wire' && drag.over === n.id && n.id !== drag.a;
-    const cls = ['nd', sel.has(n.id) && 'sel', over && 'over', lag && 'lag', n.off && 'dead', marks.has(n.id) && 'mark', drop && 'drop', tr].filter(Boolean).join(' ');
+    const alert = n.off || hot, bar = st.detail && r && r.load > 0 && r.cap !== Infinity && n.type !== 'client', drop = drag && drag.k === 'wire' && drag.over === n.id && n.id !== drag.a;
+    const cls = ['nd', !st.detail && 'mini', sel.has(n.id) && 'sel', over && 'over', lag && 'lag', n.off && 'dead', marks.has(n.id) && 'mark', drop && 'drop', tr].filter(Boolean).join(' ');
     return html`<div class=${cls} tabindex="0" data-id=${n.id} aria-label=${n.name + ', ' + sub} style=${{ left: n.x + 'px', top: n.y + 'px' }}>
-      <${Glyph} t=${n.type} /><div><b>${n.name}</b>${sub && html`<small>${sub}</small>`}</div>
+      <${Glyph} t=${n.type} /><div><b>${n.name}</b>${sub && (st.detail || alert) && html`<small>${sub}</small>`}</div>
       ${bar && html`<div class="use" title="Phần trăm công suất đang dùng"><div class="bar"><i style=${{ width: clamp(u * 100, 2, 100) + '%' }} /></div>${!hot && html`<em>${u > 0 && u < .01 ? '<1%' : pct(u, 0)}</em>`}</div>`}
       ${!['dlq', 'monitor'].includes(n.type) && html`<span class="port" data-port="1" />`}</div>`;
   }
@@ -313,7 +316,7 @@
       const el = ref.current, ro = new ResizeObserver(() => { if (!touched) fit(); }); ro.observe(el);
       el.addEventListener('wheel', wheel, { passive: false }); return () => { ro.disconnect(); el.removeEventListener('wheel', wheel); };
     }, []);
-    return html`<section id="cv" ref=${ref} aria-label="Bảng vẽ" class=${d && d.k === 'pan' ? 'pan' : ''} onPointerDown=${down} onPointerMove=${move} onPointerUp=${up} onPointerCancel=${up}
+    return html`<section id="cv" ref=${ref} aria-label="Bảng vẽ" class=${d && d.k === 'pan' ? 'pan' : ''} onPointerOver=${over} onPointerLeave=${() => { if (hov) { hov = null; draw(); } }} onPointerDown=${down} onPointerMove=${move} onPointerUp=${up} onPointerCancel=${up}
       style=${{ backgroundSize: `${22 * view.k}px ${22 * view.k}px`, backgroundPosition: `${view.x}px ${view.y}px` }}>
       <div id="world" class=${tour && !drag ? 'glide' : ''} style=${{ transform: `translate(${view.x}px,${view.y}px) scale(${view.k})` }}>
         <svg id="wires"><defs><marker id="ar" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L8 4L0 8z" fill="context-stroke" /></marker></defs>
@@ -324,8 +327,8 @@
       ${!g.nodes.length && html`<div id="empty"><p>Bảng đang trống.<br />Kéo "Người dùng" từ thư viện vào đây để bắt đầu.</p></div>`}
       ${d && d.k === 'rub' && html`<div id="rub" style=${d.box} />`}
       ${!tour && g.nodes.length > 1 && html`<button id="go" onClick=${() => tourList().some(t => startTour(t, true)) || toast('Nối Người dùng tới các thành phần trước đã.')}><svg width="13" height="13" viewBox="0 0 12 12" fill="currentColor"><path d="M2 1l9 5-9 5z" /></svg>Xem từng bước</button>`}
-      ${tour ? html`<${Tour} />` : html`<p id="tip">Kéo chấm tròn bên phải một thành phần để nối dây</p>`}
-      <div id="zoom" hidden=${!!tour}><button aria-label="Thu nhỏ" onClick=${() => zoomAt(1 / 1.2, ...mid())}>−</button><button onClick=${() => { touched = false; fit(); }}>Vừa khung</button><button aria-label="Phóng to" onClick=${() => zoomAt(1.2, ...mid())}>+</button></div>
+      ${tour ? html`<${Tour} />` : html`<p id="tip">Rê chuột vào một ô để xem nó làm gì. Kéo chấm tròn để nối dây.</p>`}
+      <div id="zoom" hidden=${!!tour}><button aria-label="Thu nhỏ" onClick=${() => zoomAt(1 / 1.2, ...mid())}>−</button><button id="detail" aria-pressed=${String(!!st.detail)} onClick=${() => { st.detail = !st.detail; dirty = true; save(); draw(); }}>${st.detail ? 'Ẩn số liệu' : 'Hiện số liệu'}</button><button onClick=${act.tidy}>Sắp xếp</button><button onClick=${() => { touched = false; fit(); }}>Vừa khung</button><button aria-label="Phóng to" onClick=${() => zoomAt(1.2, ...mid())}>+</button></div>
     </section>`;
   }
 
@@ -370,6 +373,10 @@
   const ptr = new Map();
   const two = () => { const [a, b] = [...ptr.values()]; return { d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), mx: (a.clientX + b.clientX) / 2, my: (a.clientY + b.clientY) / 2 }; };
   const under = ev => { const e = document.elementsFromPoint(ev.clientX, ev.clientY).find(e => e.closest('.nd')); return e && e.closest('.nd').dataset.id; };
+  function over(ev) { // cảm ứng không có rê chuột, chạm vào ô là chọn ô đó
+    if (drag || tour || ev.pointerType === 'touch') return; const n = ev.target.closest('.nd'), w = ev.target.closest('.hit'), h = n ? n.dataset.id : w ? w.dataset.e : null;
+    if (h !== hov) { hov = h; draw(); }
+  }
   function down(ev) {
     if (ev.target.closest('#zoom,#tour,#go')) return;
     ptr.set(ev.pointerId, ev); ev.currentTarget.setPointerCapture(ev.pointerId);
@@ -391,6 +398,8 @@
     if (d.k === 'node') {
       const dx = p.x - d.p.x, dy = p.y - d.p.y; if (!d.moved && Math.hypot(dx, dy) * view.k < 4) return; d.moved = touched = true;
       for (const [n, x, y] of d.o) { n.x = Math.round((x + dx) / 10) * 10; n.y = Math.round((y + dy) / 10) * 10; }
+      const lead = d.o[0][0], rest = G().nodes.filter(m => !d.o.some(o => o[0] === m)), mid = m => m.y + hOf(m.id) / 2; // gần thẳng hàng với ô khác thì hút vào
+      const sx = rest.map(m => m.x - lead.x).filter(q => Math.abs(q) < 9)[0] || 0, sy = rest.map(m => mid(m) - mid(lead)).filter(q => Math.abs(q) < 9)[0] || 0; for (const [n] of d.o) { n.x += sx; n.y += sy; }
     }
     if (d.k === 'pan') { view = { ...view, x: d.vx + ev.clientX - d.sx, y: d.vy + ev.clientY - d.sy }; if (far) d.moved = touched = true; }
     if (d.k === 'wire') { d.p = p; d.over = under(ev); }
